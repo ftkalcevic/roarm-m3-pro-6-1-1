@@ -29,6 +29,26 @@
 
   <end_effector name="hand" parent_link="hand_link" group="gripper" parent_group="arm"/>
 
-  <!-- The URDF has no collision geometry yet, so there is nothing to disable here. When collision shapes are
-       added, add <disable_collisions> for adjacent links. -->
+  <!-- Self-collision pairs MoveIt skips, found by sampling 60000 random joint states against the URDF collision meshes
+       (2026-12-11), as the Setup Assistant does. Redo this if the collision meshes or joint limits change. -->
+  <!-- adjacent links: always touching at the joint -->
+  <disable_collisions link1="base_link" link2="shoulder_link" reason="Adjacent"/>
+  <disable_collisions link1="shoulder_link" link2="upper_arm_link" reason="Adjacent"/>
+  <disable_collisions link1="upper_arm_link" link2="elbow_link" reason="Adjacent"/>
+  <disable_collisions link1="elbow_link" link2="elbow_roll_link" reason="Adjacent"/>
+  <disable_collisions link1="elbow_roll_link" link2="wrist_link" reason="Adjacent"/>
+  <disable_collisions link1="wrist_link" link2="hand_link" reason="Adjacent"/>
+  <disable_collisions link1="hand_link" link2="thumb_link" reason="Adjacent"/>
+  <!-- never in contact anywhere in the joint limits -->
+  <disable_collisions link1="base_link" link2="upper_arm_link" reason="Never"/>
+  <disable_collisions link1="base_link" link2="elbow_link" reason="Never"/>
+  <disable_collisions link1="base_link" link2="elbow_roll_link" reason="Never"/>
+  <disable_collisions link1="shoulder_link" link2="elbow_link" reason="Never"/>
+  <disable_collisions link1="shoulder_link" link2="elbow_roll_link" reason="Never"/>
+  <disable_collisions link1="elbow_link" link2="wrist_link" reason="Never"/>
+  <disable_collisions link1="elbow_link" link2="hand_link" reason="Never"/>
+  <disable_collisions link1="elbow_link" link2="thumb_link" reason="Never"/>
+  <disable_collisions link1="elbow_roll_link" link2="hand_link" reason="Never"/>
+  <disable_collisions link1="elbow_roll_link" link2="thumb_link" reason="Never"/>
+  <disable_collisions link1="wrist_link" link2="thumb_link" reason="Never"/>
 </robot>

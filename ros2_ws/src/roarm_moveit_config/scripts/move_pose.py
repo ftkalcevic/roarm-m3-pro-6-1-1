@@ -11,13 +11,14 @@ Usage (the arm must be running: ros2 launch roarm_driver roarm.launch.py enable_
 Options:
   --plan-only        plan and report, don't move
   --speed F          velocity/acceleration scaling, 0.05-1.0 (default 0.5 of the joint limits)
-  --floor M          refuse plans where any part of the arm or gripper goes below this height (metres above
-                     the bottom of the base, default 0.01)
+  --floor M          keep every part of the arm and gripper above this height (metres above the bottom of the
+                     base, default 0.01): a floor box in the planning scene, plus a check of the finished plan
 
 The pose is for hand_link's origin (on the wrist-roll axis), not the gripper fingertips (about 0.12 m further).
 The goal joint angles are solved here, starting from the current posture, so the arm makes the smallest move
-that reaches the target; MoveIt then plans the path to them. The URDF has no collision shapes, so MoveIt
-cannot keep the arm off itself or obstacles: the floor check is the only guard.
+that reaches the target; MoveIt then plans the path to them. The URDF's collision meshes keep the arm off itself;
+the floor is added as a collision box (allowed to touch base_link only), and the bounding-box floor check of the
+finished plan stays as a second guard.
 """
 import argparse
 import math
@@ -148,6 +149,24 @@ def solve_position(state, names, limits, target, tol=0.0005, iters=400):
     return None
 
 
+def add_floor(scene, top):
+    """A floor box whose top is `top` m above the base's bottom, in the planning scene. base_link sits on it, so
+    that pair is allowed."""
+    from moveit_msgs.msg import CollisionObject
+    from shape_msgs.msg import SolidPrimitive
+    co = CollisionObject()
+    co.header.frame_id = 'base_link'
+    co.id = 'floor'
+    box = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[2.0, 2.0, 0.1])
+    at = Pose()
+    at.position.z = top - 0.05
+    at.orientation.w = 1.0
+    co.primitives, co.primitive_poses, co.operation = [box], [at], CollisionObject.ADD
+    with scene.read_write() as s:
+        s.apply_collision_object(co)
+        s.allowed_collision_matrix.set_entry('floor', 'base_link', True)
+
+
 ACTIONS = {GROUP: ('arm_controller/follow_joint_trajectory', 'control_msgs.action.FollowJointTrajectory'),
            'gripper': ('gripper_controller/gripper_cmd', 'control_msgs.action.GripperCommand')}
 
@@ -201,6 +220,7 @@ def main():
     model = robot.get_robot_model()
     names = model.get_joint_model_group(GROUP).active_joint_model_names
     scene = robot.get_planning_scene_monitor()
+    add_floor(scene, a.floor)
 
     def current():
         st = RobotState(model)
@@ -255,6 +275,10 @@ def main():
             off = np.linalg.norm(xyz - np.array([x, y, z]))
             if off > 0.002 or ang > 2.0:
                 print(f'closest solution is {off * 1000:.1f} mm / {ang:.1f} deg off the requested pose; not moving')
+                finish(robot, 1)
+        with scene.read_only() as s:
+            if s.is_state_colliding(goal, GROUP, True):
+                print('goal puts the arm in collision with itself or the floor (see the log for the links); not moving')
                 finish(robot, 1)
         low, link = lowest_point(goal, boxes)
         if low < a.floor:

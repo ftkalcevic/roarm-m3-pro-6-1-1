@@ -2,6 +2,7 @@
 <!-- http://wiki.ros.org/urdf/XML/link -->
 <!-- Copied from ~/git/roarm3.6/urdf/model.urdf on 2026-12-11; mesh paths changed to roarm_description (spaces in file names replaced by underscores). -->
 <robot name="simple_robot">
+    <!-- Collision meshes (meshes/roarm_m3_custom/collision) are the user's simplified versions of the visual meshes, same frames (2026-12-11) -->
     <!-- Joint limits set to the driver's joint map (config/roarm_m3_custom.yaml), the real arm's limits (2026-12-11) -->
 	<link name="base_link">
         <!--
@@ -36,6 +37,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3-S_Base.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 0" xyz="0 0 0" />
+		</collision>
 	</link>
 	<link name="shoulder_link">
         <!--
@@ -60,6 +67,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3-S_Shoulder.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 0" xyz="0 0 0" />
+		</collision>
 	</link>
 	<link name="upper_arm_link">
         
@@ -73,6 +86,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3-S_Upper_Arm.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 0" xyz="0 0 0" />
+		</collision>
 	</link>
 	<link name="elbow_link">
         
@@ -86,6 +105,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_elbow.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="1.570796327 1.570796327 3.141592654" xyz="0 0 0" />
+		</collision>
 	</link>
 	<link name="elbow_roll_link">
         
@@ -99,6 +124,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_Elbow_Roll.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="1.570796327 -1.570796327 1.570796327" xyz="0 0 0" />
+		</collision>
 	</link>
     <link name="wrist_link">
         
@@ -112,6 +143,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_Wrist.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 -1.570796327" xyz="0 0 0" />
+		</collision>
 	</link>
     <link name="hand_link">
         
@@ -125,6 +162,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm3_Hand.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="3.14159 0 1.570796327" xyz="0 0 0" />
+		</collision>
 	</link>
     <link name="thumb_link">
         
@@ -138,6 +181,12 @@
 				<color rgba="0.8 0.8 0.8 1" />
 			</material>
 		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_Thumb.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 1.570796327 1.570796327" xyz="0 0 0" />
+		</collision>
 	</link>
 
 
