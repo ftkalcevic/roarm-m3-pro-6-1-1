@@ -25,7 +25,8 @@ sudo apt-get install -y \
   ros-dev-tools \
   python3-rosdep \
   python3-colcon-common-extensions \
-  ros-jazzy-foxglove-bridge
+  ros-jazzy-foxglove-bridge \
+  ros-jazzy-control-msgs
 
 # 4. rosdep (system-wide init; per-user update is done afterwards without sudo)
 if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then

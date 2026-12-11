@@ -99,6 +99,28 @@ Services (with `enable_commands:=true`): `/roarm/move_to`, `/roarm/set_torque`, 
 (optional `angle`, `degrees`), `/roarm/set_gains` (until reboot), `/roarm/servo_register`.
 Joint commands are refused while any joint is limp.
 
+### Trajectories: `FollowJointTrajectory`
+
+`/arm_controller/follow_joint_trajectory` (`control_msgs/action/FollowJointTrajectory`, needs
+`ros-jazzy-control-msgs`) is the interface MoveIt and other ROS tools use. The driver splines the
+trajectory through its waypoints (quintic with velocities and accelerations, cubic with
+velocities, otherwise cubic with estimated velocities that don't overshoot), and streams it
+exactly like `move_to`, with the same in-motion sag tracking and end-of-move corrections.
+
+- Joints not in the trajectory hold. A first point at t=0 must be within 0.1 rad of the arm
+  (`trajectory_start_tolerance`); otherwise the arm's current position is used as the start.
+- Refused with an error code: unknown joints, times not increasing, points outside joint limits,
+  or speeds over the servo speed limit (about 0.78 rad/s at `stream_speed` 600).
+- Path tolerances in the goal are checked while moving; goal tolerances (default 0.02 rad,
+  `trajectory_goal_tolerance`) after the corrections.
+- A new trajectory replaces a running one; cancelling stops at the last streamed point;
+  `move_to`, `joint_command`, `set_torque` or a reboot also stop it.
+
+```bash
+python3 ros2_ws/src/roarm_driver/tools/traj_test.py shoulder_rotate,elbow_rotate \
+  1.0:0.12,1.40 2.0:0.25,1.22 4.0:0.0,1.5708
+```
+
 ### Smooth moves: `/roarm/move_to`
 
 ```bash
@@ -144,6 +166,7 @@ sign/offset, limits, servo IDs and calibration poses. Add a joint there, not in 
 
 Tools in `roarm_driver/tools/`: `gain_sweep.py`, `step_test.py`, `hold_watch.py` (gain tuning),
 `smooth_test.py` (step vs streamed moves, with lag analysis and plots),
+`traj_test.py` (send a FollowJointTrajectory goal from waypoints on the command line),
 `push_urdf.py` (update the running model without a restart).
 
 ### URDF
