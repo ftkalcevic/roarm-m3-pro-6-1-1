@@ -108,7 +108,7 @@ ros2 topic echo /roarm/move_state     # moving / correcting N / done (with error
 The driver plans a minimum-jerk path (all joints start and finish together, zero speed and
 acceleration at both ends) and streams it to the arm at 40 Hz. When the move ends it measures
 each joint's error and makes up to two short correction moves for gravity sag (not on the
-gripper). Errors inside the joints' friction band (about 0.6-1 deg with servo P=16) don't respond
+gripper). Errors inside the joints' friction band (about 0.6-1 deg at servo P=16, about 0.3 deg at P=32) don't respond
 to corrections; scaling corrections up (`correction_boost`) made joints jump past the target, so
 it is off by default. Until the driver has
 commanded a joint, it assumes the servo is still aiming at its power-on angle (`init` in the joint
@@ -116,9 +116,11 @@ map) if the joint is within 0.07 rad of it, so the first move doesn't add the sa
 `move_to`, a `/roarm/joint_command`, `set_torque` or `calibrate` stops a move in progress; the
 arm stops at the last streamed point.
 
-With commands enabled the driver sets the servo **I gain to 0** on the shoulder and elbow at start
-and after every ESP32 reboot (launch argument `servo_i`, default 0; `servo_i:=-1` keeps the
-firmware's I=4). The servos' integral term removes sag but makes the joints hop for 2-3 s after
+With commands enabled the driver sets the servo gains on the shoulder and elbow to **P=32, I=0**
+at start and after every ESP32 reboot (RAM only; parameters `servo_p` and `servo_i`, launch
+argument `servo_i:=-1` keeps the firmware's P=16 I=4). P=32 roughly halves gravity sag and the
+friction band compared with the firmware's P=16: final errors 0.09-0.26 deg against 0.6-0.96 deg,
+with no buzzing (tested 2026-12-11). The servos' integral term removes sag but makes the joints hop for 2-3 s after
 every move; `move_to` corrects the sag itself. A consequence: plain `/roarm/joint_command` moves
 now end up to about 4 deg short against gravity.
 

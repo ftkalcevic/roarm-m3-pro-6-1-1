@@ -42,7 +42,7 @@ def generate_launch_description():
         DeclareLaunchArgument('enable_commands', default_value='false'),
         DeclareLaunchArgument('speed', default_value='200'),
         DeclareLaunchArgument('servo_i', default_value='0',
-                              description='servo I gain set on shoulder/elbow at start; -1 keeps the firmware gains (I=4)'),
+                              description='servo I gain set on shoulder/elbow at start (with P=32); -1 keeps the firmware gains (P=16 I=4)'),
         DeclareLaunchArgument('foxglove', default_value='true'),
         OpaqueFunction(function=setup),
     ])
