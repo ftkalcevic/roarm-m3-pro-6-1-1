@@ -100,6 +100,9 @@ class RoArmDriver(Node):
         self.declare_parameter('settle_time', 0.3)        # s after a move before measuring the error
         self.declare_parameter('max_corrections', 2)
         self.declare_parameter('correction_boost', [1.0])  # gain on a joint's error after 0, 1, 2+ passes it did not move; boosting overshot on the arm (2026-12-11)
+        self.declare_parameter('track_gain', 0.0)         # 1/s; in-motion sag correction (0 = off). Settable while running.
+        self.declare_parameter('track_delay', 0.05)       # s; compare the arm with the plan this long ago (feedback delay)
+        self.declare_parameter('track_fade_speed', 0.05)  # rad/s; tracking fades out below this planned joint speed
         self.declare_parameter('init_tolerance', 0.07)    # rad; how near its power-on angle a joint must be to assume it
         self.declare_parameter('correct_tolerance', 2.5 * STEP_RAD)   # rad; smaller errors are left alone
         self.declare_parameter('max_correction', 0.15)    # rad; total correction allowed per joint
@@ -169,6 +172,12 @@ class RoArmDriver(Node):
         self.max_correction = float(gp('max_correction').value)
         self.boost = [float(x) for x in gp('correction_boost').value] or [1.0]
         self.init_tol = float(gp('init_tolerance').value)
+        self.track_gain = float(gp('track_gain').value)
+        self.track_delay = float(gp('track_delay').value)
+        self.track_fade = float(gp('track_fade_speed').value)
+        # Per joint: commanded minus intended position left by the last move_to (its sag correction). The next
+        # move starts from there and plans in intended positions. Cleared by anything else that commands.
+        self.move_offset = {}
         self.servo_i = int(gp('servo_i').value)
         self.servo_p = int(gp('servo_p').value)
         self.servo_i_joints = list(gp('servo_i_joints').value)
@@ -218,6 +227,7 @@ class RoArmDriver(Node):
                     self.targets = {}
                     self.limp = set()
                     self.stop_move('ESP32 rebooted')
+                    self.move_offset = {}
                     self.gains_pending = self.enable_commands and self.servo_i >= 0
                 continue
             try:
@@ -296,9 +306,15 @@ class RoArmDriver(Node):
         if speed <= 0 or not 1 <= acc <= 254 or not 0 < rate <= 50:
             return SetParametersResult(successful=False,
                                        reason='need speed > 0, acc 1-254, 0 < max_command_rate <= 50')
+        tg = float(new.get('track_gain', self.track_gain))
+        if not 0.0 <= tg <= 20.0:
+            return SetParametersResult(successful=False, reason='track_gain must be 0-20 (1/s)')
         if any(k in new for k in ('speed', 'acc', 'max_command_rate')):
             self.speed, self.acc, self.min_cmd_period = speed, acc, 1.0 / rate
             self.get_logger().info(f'speed {speed}, acc {acc}, max_command_rate {rate:g} Hz')
+        if 'track_gain' in new:
+            self.track_gain = tg
+            self.get_logger().info(f'track_gain {tg:g} /s')
         return SetParametersResult(successful=True)
 
     def on_command(self, msg):
@@ -306,6 +322,7 @@ class RoArmDriver(Node):
         if now - self.last_cmd_time < self.min_cmd_period:
             return
         self.stop_move('joint_command received')
+        self.move_offset = {}
         cmd = self.build_command(dict(zip(msg.name, msg.position)))
         if cmd is None:
             return
@@ -414,40 +431,73 @@ class RoArmDriver(Node):
             goals[n] = min(max(float(x), j.min), j.max)
             if goals[n] != x:
                 self.get_logger().warn(f'{n}: {x:.3f} clamped to {goals[n]:.3f}')
-        start = {n: self.commanded(self.by_name[n]) for n in goals}
+        carry = {n: self.move_offset.get(n, 0.0) for n in goals}
+        start = {n: self.commanded(self.by_name[n]) - carry[n] for n in goals}   # intended start
         T = self.plan_duration([goals[n] - start[n] for n in goals], req.duration)
         self.move_gen += 1
         gen = self.move_gen
-        self.move_thread = threading.Thread(target=self.run_move, args=(gen, start, goals, T), daemon=True)
+        self.move_thread = threading.Thread(target=self.run_move, args=(gen, start, goals, T, carry), daemon=True)
         self.move_thread.start()
         resp.success = True
         resp.duration = T
         resp.message = f'moving {list(goals)} over {T:.2f} s'
         return resp
 
-    def stream(self, gen, a, b, T, state):
-        """Stream a minimum-jerk path from a to b (URDF, by joint name) over T s. False if stopped."""
+    def stream(self, gen, a, b, T, state, carry=None, track=False):
+        """Stream a minimum-jerk path from a to b (URDF, by joint name) over T s.
+        carry: offsets (commanded - intended) at the start. Without tracking they fade out along the path; with
+        tracking they are the starting estimate, which tracking then adjusts (sag changes along the way).
+        track: in-motion sag correction. Each tick the arm is compared with where the plan was track_delay ago,
+        and track_gain * error * dt is added to that joint's offset, weighted by how fast the plan moves the joint
+        (fading to nothing near standstill, where static friction would make it hunt). The offset is then held.
+        Returns the final commanded positions, or None if stopped."""
         period = 1.0 / self.stream_rate
+        carry = carry or {}
+        gain = self.track_gain if track else 0.0
+        integ = {n: (carry.get(n, 0.0) if gain > 0 and self.by_name[n].correct else 0.0) for n in b}
+        fade = {n: (0.0 if gain > 0 and self.by_name[n].correct else carry.get(n, 0.0)) for n in b}
         t0 = time.monotonic()
         k = 0
-        self.publish_move(state=state, duration=round(T, 3), goal={n: round(v, 4) for n, v in b.items()})
+        self.publish_move(state=state, duration=round(T, 3), goal={n: round(v, 4) for n, v in b.items()},
+                          **({'track_gain': gain} if track else {}))
+
+        def plan(n, t):
+            return a[n] + (b[n] - a[n]) * minjerk(min(1.0, max(0.0, t / T)))
+
+        def plan_speed(n, t):
+            u = min(1.0, max(0.0, t / T))
+            return abs(b[n] - a[n]) / T * 30 * u * u * (1 - u) * (1 - u)
+
         while True:
             if gen != self.move_gen:
-                return False
+                return None
             if time.monotonic() - self.last_fb_time > 0.5:
                 self.get_logger().error('feedback stopped during a move; stopping')
                 self.publish_move(state='stopped', reason='feedback stopped')
-                return False
-            s = min(1.0, k * period / T)
-            cmd = self.build_command({n: a[n] + (b[n] - a[n]) * minjerk(s) for n in b}, quiet=True)
+                return None
+            t = k * period
+            s = min(1.0, t / T)
+            if gain > 0:
+                for n in b:
+                    j = self.by_name[n]
+                    if not j.correct or j.fb not in self.last_fw:
+                        continue
+                    w = min(1.0, plan_speed(n, t) / self.track_fade)
+                    e = plan(n, t - self.track_delay) - self.measured(j)
+                    integ[n] += gain * e * period * w
+                    integ[n] = min(max(integ[n], -self.max_correction), self.max_correction)
+            out = {n: plan(n, t) + fade[n] * (1 - minjerk(s)) + integ[n] for n in b}
+            cmd = self.build_command(out, quiet=True)
             if cmd is None:
                 self.publish_move(state='stopped', reason='command refused (see log)')
-                return False
+                return None
             cmd['spd'] = self.stream_speed
             cmd['acc'] = self.stream_acc
             self.write(cmd)
+            if track:
+                self.move_offset = {n: out[n] - plan(n, t) for n in b}
             if s >= 1.0:
-                return True
+                return out
             k += 1
             delay = t0 + k * period - time.monotonic()
             if delay > 0:
@@ -461,11 +511,12 @@ class RoArmDriver(Node):
             time.sleep(0.01)
         return True
 
-    def run_move(self, gen, start, goals, T):
+    def run_move(self, gen, start, goals, T, carry):
         t_begin = time.monotonic()
-        if not self.stream(gen, start, goals, T, 'moving'):
+        cmd = self.stream(gen, start, goals, T, 'moving', carry=carry, track=True)
+        if cmd is None:
             return
-        cmd = dict(goals)        # what we are commanding now (goal + corrections)
+        tracked = {n: round(cmd[n] - goals[n], 4) for n in goals}   # offset built up during the move
         corrections = 0
         stuck = {n: 0 for n in goals}   # passes in a row a joint did not move after a correction
         before = {}
@@ -489,19 +540,23 @@ class RoArmDriver(Node):
                 x = min(max(x, goals[n] - self.max_correction), goals[n] + self.max_correction)
                 new[n] = min(max(x, j.min), j.max)
             Tc = self.plan_duration([new[n] - cmd[n] for n in new])
-            if not self.stream(gen, cmd, new, Tc, f'correcting {corrections}'):
+            if self.stream(gen, cmd, new, Tc, f'correcting {corrections}') is None:
                 return
             cmd = new
+            self.move_offset = {n: cmd[n] - goals[n] for n in goals}
         errs = {n: round(e, 4) for n, e in err.items()}
         worst = max(abs(e) for e in err.values())
+        self.move_offset = {n: cmd[n] - goals[n] for n in goals}
         self.publish_move(state='done', seconds=round(time.monotonic() - t_begin, 2), corrections=corrections,
-                          error=errs, error_deg_max=round(math.degrees(worst), 2))
+                          error=errs, error_deg_max=round(math.degrees(worst), 2), tracked_offset=tracked,
+                          offset={n: round(v, 4) for n, v in self.move_offset.items()})
         self.get_logger().info(f'move done in {time.monotonic() - t_begin:.2f} s, {corrections} corrections, '
                                f'errors {errs}')
 
     # ---- torque / calibration ----
     def on_set_torque(self, req, resp):
         self.stop_move('set_torque')
+        self.move_offset = {}
         unknown = [n for n in req.joints if n not in self.by_name]
         no_ids = [n for n in req.joints if n in self.by_name and not self.by_name[n].servos]
         if unknown or no_ids or not req.joints:
@@ -530,6 +585,7 @@ class RoArmDriver(Node):
 
     def on_calibrate(self, req, resp):
         self.stop_move('calibrate')
+        self.move_offset = {}
         j = self.by_name.get(req.joint)
         if j is None or not j.servos:
             resp.success = False

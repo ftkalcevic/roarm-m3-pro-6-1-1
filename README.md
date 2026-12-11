@@ -112,7 +112,15 @@ gripper). Errors inside the joints' friction band (about 0.6-1 deg at servo P=16
 to corrections; scaling corrections up (`correction_boost`) made joints jump past the target, so
 it is off by default. Until the driver has
 commanded a joint, it assumes the servo is still aiming at its power-on angle (`init` in the joint
-map) if the joint is within 0.07 rad of it, so the first move doesn't add the sag again. `duration: 0` picks a duration from `max_joint_speed` (0.5 rad/s peak). A new
+map) if the joint is within 0.07 rad of it, so the first move doesn't add the sag again. `duration: 0` picks a duration from `max_joint_speed` (0.5 rad/s peak).
+
+In-motion correction (`track_gain`, 1/s, default 0 = off; can be changed while running with
+`ros2 param set /roarm_driver track_gain 4.0`): while the plan moves a joint, the driver compares
+the arm with where the plan was `track_delay` (0.05 s) ago and adds `track_gain` x error x dt to
+that joint's command offset, weighted by the planned speed so it fades out near standstill
+(static friction would make it hunt). The offset is then held, and carried into the next move as
+its starting estimate. The aim is to take sag out during the move instead of with a separate
+correction afterwards. A new
 `move_to`, a `/roarm/joint_command`, `set_torque` or `calibrate` stops a move in progress; the
 arm stops at the last streamed point.
 
