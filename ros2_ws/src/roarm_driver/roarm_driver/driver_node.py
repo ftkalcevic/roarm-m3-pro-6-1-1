@@ -19,6 +19,8 @@ Actions (with enable_commands):
   /arm_controller/follow_joint_trajectory  control_msgs/FollowJointTrajectory  (for MoveIt etc.: the trajectory is
       splined through its waypoints and streamed like move_to, with the same sag tracking and corrections;
       a new trajectory replaces a running one; cancel stops at the last streamed point)
+  /gripper_controller/gripper_cmd          control_msgs/GripperCommand  (gripper opening in rad; max_effort = servo
+      torque limit 1-1000; stopping short on an object is reported as stalled and counts as success)
 Also publishes (with enable_commands):
   /roarm/move_state      std_msgs/String            (JSON: state moving/correcting/done/stopped, joint errors)
 
@@ -45,7 +47,7 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from control_msgs.action import FollowJointTrajectory
+from control_msgs.action import FollowJointTrajectory, GripperCommand
 from trajectory_msgs.msg import JointTrajectoryPoint
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
@@ -114,7 +116,10 @@ class RoArmDriver(Node):
         self.declare_parameter('init_tolerance', 0.07)
         self.declare_parameter('trajectory_action', 'arm_controller/follow_joint_trajectory')
         self.declare_parameter('trajectory_start_tolerance', 0.1)   # rad; a t=0 point must be this near the arm
-        self.declare_parameter('trajectory_goal_tolerance', 0.02)   # rad; default when the goal doesn't give one    # rad; how near its power-on angle a joint must be to assume it
+        self.declare_parameter('trajectory_goal_tolerance', 0.02)   # rad; default when the goal doesn't give one
+        self.declare_parameter('gripper_action', 'gripper_controller/gripper_cmd')
+        self.declare_parameter('gripper_joint', 'gripper')
+        self.declare_parameter('gripper_tolerance', 0.05)   # rad; closer than this counts as reached    # rad; how near its power-on angle a joint must be to assume it
         self.declare_parameter('correct_tolerance', 4 * STEP_RAD)     # rad (0.35 deg, about the friction band at P=32); smaller errors are left alone
         self.declare_parameter('max_correction', 0.15)    # rad; total correction allowed per joint
         self.declare_parameter('servo_i', 0)              # servo I gain for servo_i_joints; -1 = leave alone
@@ -157,6 +162,11 @@ class RoArmDriver(Node):
                 execute_callback=self.on_traj_execute, goal_callback=self.on_traj_goal,
                 cancel_callback=self.on_traj_cancel, handle_accepted_callback=self.on_traj_accepted,
                 callback_group=ReentrantCallbackGroup())
+            if self.get_parameter('gripper_joint').value in self.by_name:
+                self.grip_server = ActionServer(
+                    self, GripperCommand, self.get_parameter('gripper_action').value,
+                    execute_callback=self.on_grip_execute, goal_callback=lambda g: GoalResponse.ACCEPT,
+                    cancel_callback=lambda g: CancelResponse.ACCEPT, callback_group=ReentrantCallbackGroup())
             no_cmd = [j.name for j in self.joints if not j.cmd]
             if no_cmd:
                 self.get_logger().warn(f'these joints have no command key and cannot be moved: {no_cmd}')
@@ -201,6 +211,9 @@ class RoArmDriver(Node):
         self.init_tol = float(gp('init_tolerance').value)
         self.traj_start_tol = float(gp('trajectory_start_tolerance').value)
         self.traj_goal_tol = float(gp('trajectory_goal_tolerance').value)
+        self.gripper_joint = gp('gripper_joint').value
+        self.gripper_tol = float(gp('gripper_tolerance').value)
+        self.gripper_torque = None     # last torque limit sent with T:107 (firmware boots at 300)
         self.track_gain = float(gp('track_gain').value)
         self.track_delay = float(gp('track_delay').value)
         self.track_fade = float(gp('track_fade_speed').value)
@@ -761,14 +774,14 @@ class RoArmDriver(Node):
                 self.end_motion(gen)
                 return self.traj_fail(goal_handle, R.INVALID_GOAL,
                                       f'first point (t=0) is too far from where the arm is: {far} rad')
-            pos[0] = dict(start)      # avoid a small jump to MoveIt's idea of the start
+            # start where the arm is: SplinePlan fades the small difference from MoveIt's start out over the path
         else:
             times.insert(0, 0.0)
             pos.insert(0, dict(start))
             vel.insert(0, {n: 0.0 for n in names} if have_vel else None)
             acc.insert(0, {n: 0.0 for n in names} if have_acc else None)
         try:
-            plan = SplinePlan(times, pos, vel if have_vel else None, acc if have_acc else None)
+            plan = SplinePlan(times, pos, vel if have_vel else None, acc if have_acc else None, start=start)
         except ValueError as e:
             self.end_motion(gen)
             return self.traj_fail(goal_handle, R.INVALID_GOAL, str(e))
@@ -825,6 +838,59 @@ class RoArmDriver(Node):
         goal_handle.succeed()
         return R(error_code=R.SUCCESSFUL,
                  error_string=f"done in {res['seconds']} s, {res['corrections']} corrections")
+
+    # ---- GripperCommand action (MoveIt's gripper interface) ----
+    def on_grip_execute(self, goal_handle):
+        """Move the gripper smoothly to command.position (rad, URDF). command.max_effort: gripper servo torque limit
+        (1-1000, the firmware boots with 300; 0 = leave as is). Stopping short of the target (holding something)
+        is reported as stalled and still counts as success."""
+        Res = GripperCommand.Result
+        j = self.by_name[self.gripper_joint]
+        cmd = goal_handle.request.command
+        why = self.ready_to_move()
+        if why:
+            self.get_logger().warn(f'gripper command refused: {why}')
+            goal_handle.abort()
+            return Res(position=self.measured(j) if self.last_fw else 0.0)
+        target = min(max(float(cmd.position), j.min), j.max)
+        if cmd.max_effort > 0:
+            tor = int(min(max(cmd.max_effort, 1), 1000))
+            if tor != self.gripper_torque:
+                self.write({'T': 107, 'tor': tor})
+                self.gripper_torque = tor
+                time.sleep(0.05)
+        gen = self.start_motion('gripper command')
+        start = self.commanded(j)
+        T = self.plan_duration([target - start])
+        fb = GripperCommand.Feedback()
+
+        def on_tick(t, plan):
+            if goal_handle.is_cancel_requested:
+                return 'gripper command cancelled'
+            fb.position = self.measured(j)
+            fb.effort = float(self.last_fw.get(j.load, 0.0)) if j.load else 0.0
+            goal_handle.publish_feedback(fb)
+            return None
+
+        try:
+            res = self.execute_plan(gen, MinJerkPlan({j.name: start}, {j.name: target}, T), {}, label='gripper',
+                                    on_tick=on_tick)
+        finally:
+            self.end_motion(gen)
+        pos = self.measured(j)
+        effort = float(self.last_fw.get(j.load, 0.0)) if j.load else 0.0
+        reached = abs(pos - target) <= self.gripper_tol
+        out = Res(position=pos, effort=effort, reached_goal=reached, stalled=not reached)
+        if res['state'] != 'done':
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
+            return out
+        goal_handle.succeed()
+        self.get_logger().info(f'gripper at {pos:.3f} rad (target {target:.3f}): '
+                               + ('reached' if reached else f'stalled, holding (load {effort:.0f})'))
+        return out
 
     # ---- torque / calibration ----
     def on_set_torque(self, req, resp):

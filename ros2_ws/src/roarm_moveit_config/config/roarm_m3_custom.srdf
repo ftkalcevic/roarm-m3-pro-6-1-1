@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!-- Semantic description for MoveIt. The robot name must match the URDF's (roarm_description/urdf/roarm_m3_custom.urdf). -->
+<robot name="simple_robot">
+  <virtual_joint name="virtual_joint" type="fixed" parent_frame="world" child_link="base_link"/>
+
+  <!-- arm: the six arm joints, base to hand (includes the custom elbow roll) -->
+  <group name="arm">
+    <chain base_link="base_link" tip_link="hand_link"/>
+  </group>
+  <group name="gripper">
+    <joint name="gripper"/>
+  </group>
+
+  <!-- the power-on pose: upper arm vertical, forearm horizontal -->
+  <group_state name="home" group="arm">
+    <joint name="base_rotate" value="0"/>
+    <joint name="shoulder_rotate" value="0"/>
+    <joint name="elbow_rotate" value="1.5708"/>
+    <joint name="elbow_roll" value="0"/>
+    <joint name="wrist_rotate" value="0"/>
+    <joint name="wrist_roll" value="0"/>
+  </group_state>
+  <group_state name="closed" group="gripper">
+    <joint name="gripper" value="0"/>
+  </group_state>
+  <group_state name="open" group="gripper">
+    <joint name="gripper" value="1.2"/>
+  </group_state>
+
+  <end_effector name="hand" parent_link="hand_link" group="gripper" parent_group="arm"/>
+
+  <!-- The URDF has no collision geometry yet, so there is nothing to disable here. When collision shapes are
+       added, add <disable_collisions> for adjacent links. -->
+</robot>

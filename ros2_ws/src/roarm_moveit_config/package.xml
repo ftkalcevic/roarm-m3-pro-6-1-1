@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>roarm_moveit_config</name>
+  <version>0.1.0</version>
+  <description>MoveIt 2 configuration for the custom RoArm-M3 Pro (with elbow roll), driven by roarm_driver.</description>
+  <maintainer email="frank@franksworkshop.com.au">frankt</maintainer>
+  <license>MIT</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>roarm_description</exec_depend>
+  <exec_depend>roarm_driver</exec_depend>
+  <exec_depend>moveit_configs_utils</exec_depend>
+  <exec_depend>moveit_ros_move_group</exec_depend>
+  <exec_depend>moveit_planners_ompl</exec_depend>
+  <exec_depend>moveit_kinematics</exec_depend>
+  <exec_depend>moveit_simple_controller_manager</exec_depend>
+  <exec_depend>moveit_py</exec_depend>
+  <exec_depend>pick_ik</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

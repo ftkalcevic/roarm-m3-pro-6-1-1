@@ -1,0 +1,23 @@
+# MoveIt sends plans to roarm_driver's actions.
+moveit_controller_manager: moveit_simple_controller_manager/MoveItSimpleControllerManager
+moveit_simple_controller_manager:
+  controller_names: [arm_controller, gripper_controller]
+  arm_controller:
+    type: FollowJointTrajectory
+    action_ns: follow_joint_trajectory
+    default: true
+    joints: [base_rotate, shoulder_rotate, elbow_rotate, elbow_roll, wrist_rotate, wrist_roll]
+  gripper_controller:
+    type: GripperCommand
+    action_ns: gripper_cmd
+    default: true
+    joints: [gripper]
+    max_effort: 300.0       # gripper servo torque limit, 1-1000 (the firmware's boot value)
+    allow_stalling: true    # stopping short on an object is a successful grip
+
+trajectory_execution:
+  # the driver's end-of-move sag corrections can add up to ~1.4 s after the planned duration
+  allowed_execution_duration_scaling: 1.5
+  allowed_goal_duration_margin: 2.0
+  # a sagging joint sits a little off its commanded position; the driver plans from the commanded one
+  allowed_start_tolerance: 0.1

@@ -5,12 +5,19 @@ SplinePlan:   a path through timed waypoints (FollowJointTrajectory). Each segme
               waypoints carry velocities and accelerations, a cubic Hermite when they carry velocities, and
               otherwise a cubic Hermite with velocities estimated from the neighbouring segments (zero where
               the path changes direction, and at both ends) so it doesn't overshoot the waypoints.
+              With start=, a small difference between the first waypoint and where the arm really is fades out
+              smoothly (minimum-jerk) over the whole path, instead of being crammed into the first segment.
 """
 
 
 def minjerk(s):
     """Minimum-jerk position profile, 0..1 for s in 0..1: zero speed and acceleration at both ends."""
     return s * s * s * (10 - 15 * s + 6 * s * s)
+
+
+def minjerk_rate(s):
+    """d minjerk / ds."""
+    return 30 * s * s * (1 - s) * (1 - s)
 
 
 class MinJerkPlan:
@@ -54,15 +61,17 @@ def _cubic(p0, v0, p1, v1, h):
 
 
 class SplinePlan:
-    def __init__(self, times, positions, velocities=None, accelerations=None):
+    def __init__(self, times, positions, velocities=None, accelerations=None, start=None):
         """times: increasing list starting at 0. positions: list of {joint: pos}, one per time.
-        velocities / accelerations: same shape, or None."""
+        velocities / accelerations: same shape, or None. start: {joint: pos} where the arm really is; the
+        difference from the first waypoint is faded out over the path, so the plan starts there."""
         if len(times) < 2 or times[0] != 0.0 or any(b <= a for a, b in zip(times, times[1:])):
             raise ValueError('need at least two waypoints with strictly increasing times, the first at 0')
         self.times = list(times)
         self.T = self.times[-1]
         self.joints = list(positions[0])
         self.goal = dict(positions[-1])
+        self.offset = {n: (start[n] - positions[0][n]) if start else 0.0 for n in self.joints}
         n_pts = len(times)
         if velocities is None:
             velocities = [{} for _ in range(n_pts)]
@@ -103,13 +112,16 @@ class SplinePlan:
 
     def pos(self, n, t):
         i, h = self._seg(t)
-        return _poly(self.coef[i][n], h)[0]
+        s = min(max(t / self.T, 0.0), 1.0)
+        return _poly(self.coef[i][n], h)[0] + self.offset[n] * (1 - minjerk(s))
 
     def vel(self, n, t):
-        if t <= 0 or t >= self.T:
-            return 0.0 if t >= self.T else _poly(self.coef[0][n], 0.0)[1]
+        if t >= self.T:
+            return 0.0
+        if t <= 0:
+            return _poly(self.coef[0][n], 0.0)[1]
         i, h = self._seg(t)
-        return _poly(self.coef[i][n], h)[1]
+        return _poly(self.coef[i][n], h)[1] - self.offset[n] * minjerk_rate(t / self.T) / self.T
 
     def peak_speed(self, n, step=0.01):
         k, best = 0, 0.0

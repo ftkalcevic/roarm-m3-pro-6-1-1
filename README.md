@@ -15,6 +15,7 @@ Visualised in Lichtblick (or Foxglove) on a PC through `foxglove_bridge`.
 | `ros2_ws/src/roarm_description/` | URDF + meshes: `roarm_m3_custom.urdf` (this arm) and `roarm_m3.urdf` (stock M3) |
 | `ros2_ws/src/roarm_driver/` | Serial driver node, joint maps, launch file, test tools |
 | `ros2_ws/src/roarm_msgs/` | `JointTable` message and the driver's services |
+| `ros2_ws/src/roarm_moveit_config/` | MoveIt 2 config (hand-written; no Setup Assistant) and `move_pose.py` |
 
 `~/roarm_ws` is a symlink to `ros2_ws/` so older commands keep working.
 
@@ -108,7 +109,9 @@ velocities, otherwise cubic with estimated velocities that don't overshoot), and
 exactly like `move_to`, with the same in-motion sag tracking and end-of-move corrections.
 
 - Joints not in the trajectory hold. A first point at t=0 must be within 0.1 rad of the arm
-  (`trajectory_start_tolerance`); otherwise the arm's current position is used as the start.
+  (`trajectory_start_tolerance`); the small difference is faded out over the whole trajectory
+  (minimum-jerk), so the plan starts exactly where the arm is without a speed spike. A first point
+  later than t=0 gets the arm's current position added at t=0.
 - Refused with an error code: unknown joints, times not increasing, points outside joint limits,
   or speeds over the servo speed limit (about 0.78 rad/s at `stream_speed` 600).
 - Path tolerances in the goal are checked while moving; goal tolerances (default 0.02 rad,
@@ -120,6 +123,44 @@ exactly like `move_to`, with the same in-motion sag tracking and end-of-move cor
 python3 ros2_ws/src/roarm_driver/tools/traj_test.py shoulder_rotate,elbow_rotate \
   1.0:0.12,1.40 2.0:0.25,1.22 4.0:0.0,1.5708
 ```
+
+### Gripper: `GripperCommand`
+
+`/gripper_controller/gripper_cmd` (`control_msgs/action/GripperCommand`, MoveIt's gripper
+interface): `command.position` is the opening in rad (0 = closed, up to 1.5), moved smoothly like
+`move_to`. `command.max_effort` > 0 sets the gripper servo's torque limit (1-1000, `T:107`; the
+firmware boots with 300). Stopping more than `gripper_tolerance` (0.05 rad) short of the target,
+e.g. on an object, is reported as `stalled` and still succeeds.
+
+### MoveIt: `roarm_moveit_config`
+
+Installed with `ros-jazzy-moveit-ros-move-group ros-jazzy-moveit-planners-ompl
+ros-jazzy-moveit-kinematics ros-jazzy-moveit-simple-controller-manager ros-jazzy-moveit-configs-utils
+ros-jazzy-moveit-ros-planning-interface ros-jazzy-moveit-py ros-jazzy-pick-ik` (no RViz on the Jetson).
+
+- Groups: `arm` (base_link to hand_link, six joints including the elbow roll) and `gripper`.
+  Named poses: `home` (power-on pose), `open`, `closed`. IK: `pick_ik`. Planner: OMPL RRTConnect.
+- Speed limits (`config/joint_limits.yaml`) are 0.7 rad/s, scaled by 0.5 by default, under the
+  driver's servo limit. Execution goes to the driver's two actions (`config/moveit_controllers.yaml`).
+- **The URDF has no collision shapes**, so MoveIt can't keep the arm off itself, the table or
+  anything else. `move_pose.py` checks every point of a plan against a floor height instead.
+- The URDF joint limits are the driver's joint-map limits (the real arm's).
+
+```bash
+ros2 run roarm_moveit_config move_pose.py --where                 # hand pose now
+ros2 run roarm_moveit_config move_pose.py 0.22 0.05 0.30          # hand to x y z (m), least posture change
+ros2 run roarm_moveit_config move_pose.py 0.25 0 0.20 0 90 0 --deg # position + roll pitch yaw
+ros2 run roarm_moveit_config move_pose.py --named home
+ros2 run roarm_moveit_config move_pose.py --gripper open           # or closed, or an opening in rad
+#   --plan-only  plan and report without moving;  --speed 0.05-1.0;  --floor M (default 0.01)
+ros2 launch roarm_moveit_config move_group.launch.py               # move_group, for RViz on another machine
+```
+
+`move_pose.py` targets `hand_link`'s origin (on the wrist-roll axis); the fingertips are about
+0.12 m further along the hand. For an x y z goal it solves the joints itself from the current
+posture (weighted damped least squares, elbow and wrist roll discouraged), so the arm makes the
+smallest move; a full pose goes through `pick_ik`, seeded from the current posture. Heights are
+from the bottom of the base.
 
 ### Smooth moves: `/roarm/move_to`
 

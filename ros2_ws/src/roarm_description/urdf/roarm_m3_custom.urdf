@@ -2,6 +2,7 @@
 <!-- http://wiki.ros.org/urdf/XML/link -->
 <!-- Copied from ~/git/roarm3.6/urdf/model.urdf on 2026-12-11; mesh paths changed to roarm_description (spaces in file names replaced by underscores). -->
 <robot name="simple_robot">
+    <!-- Joint limits set to the driver's joint map (config/roarm_m3_custom.yaml), the real arm's limits (2026-12-11) -->
 	<link name="base_link">
         <!--
 		<visual>
@@ -150,21 +151,21 @@
         <child link="shoulder_link"/>
         <origin xyz="0 0 0.0836" rpy="0 0 0" />
         <axis xyz="0 0 -1" />
-        <limit lower="-3.1416" upper="3.1416" effort="0" velocity="0" />
+        <limit lower="-3.14" upper="3.14" effort="0" velocity="0" />
     </joint>
     <joint name="shoulder_rotate" type="revolute">
         <parent link="shoulder_link"/>
         <child link="upper_arm_link"/>
         <origin xyz="0 0 0.039459" rpy="0 0 0" />
         <axis xyz="0 1 0" />
-        <limit lower="-1.570796327" upper="1.570796327" effort="0" velocity="0" />
+        <limit lower="-1.57" upper="1.57" effort="0" velocity="0" />
     </joint>
     <joint name="elbow_rotate" type="revolute">
         <parent link="upper_arm_link"/>
         <child link="elbow_link"/>
         <origin xyz="0.030002 0 0.236815" rpy="0 0 0" />
         <axis xyz="0 1 0" />
-        <limit lower="-1.570796" upper="3.1416" effort="0" velocity="0" />
+        <limit lower="0.0" upper="3.14" effort="0" velocity="0" />
     </joint>
     <joint name="elbow_roll" type="revolute">
         <parent link="elbow_link"/>
@@ -173,7 +174,7 @@
              sit 90 deg round from the original model (2026-12-11) -->
         <origin xyz="0 0 0.058546" rpy="0 0 -1.570796327" />
         <axis xyz="0 0 1" />
-        <limit lower="-3.1416" upper="3.1416" effort="0" velocity="0" />
+        <limit lower="-3.14" upper="3.14" effort="0" velocity="0" />
     </joint>
     <joint name="wrist_rotate" type="revolute">
         <parent link="elbow_roll_link"/>
@@ -187,14 +188,14 @@
         <child link="hand_link"/>
         <origin xyz="-0.013813 0 0.054458" rpy="0 0 0" />
         <axis xyz="0 0 1" />
-        <limit lower="-3.14159" upper="3.14159" effort="0" velocity="0" />
+        <limit lower="-3.14" upper="3.14" effort="0" velocity="0" />
     </joint>
     <joint name="gripper" type="revolute">
         <parent link="hand_link"/>
         <child link="thumb_link"/>
         <origin xyz="0 0 0.053251" rpy="0 0 0" />
         <axis xyz="1 0 0" />
-        <limit lower="0" upper="1.57" effort="0" velocity="0" />
+        <limit lower="0.0" upper="1.5" effort="0" velocity="0" />
     </joint>
 
 
