@@ -176,6 +176,33 @@ void setMiddlePos(byte InputID){
 }
 
 
+// CUSTOM: torque on/off for a single servo, no movement.
+// On: write the present position as the goal first, so the servo holds where it is.
+void singleServoTorque(byte InputID, u8 enableCMD){
+  if(InputID < 1 || InputID > 253){return;}
+  if(enableCMD){
+    int pos = st.ReadPos(InputID);
+    if(pos < 0){
+      if(InfoPrint == 1){Serial.println("singleServoTorque: no position, torque left off.");}
+      return;
+    }
+    st.WritePosEx(InputID, pos, 200, 10);
+    st.EnableTorque(InputID, 1);
+  } else {
+    st.EnableTorque(InputID, 0);
+  }
+}
+
+
+// CUSTOM: set the current position as the servo's middle (2048), stored in the servo,
+// then leave its torque OFF so it cannot jump to a goal set before calibration.
+void singleServoCalibrate(byte InputID){
+  if(InputID < 1 || InputID > 253){return;}
+  st.CalibrationOfs(InputID);
+  st.EnableTorque(InputID, 0);
+}
+
+
 // to release all servos' torque for 10s.
 void emergencyStopProcessing() {
   st.EnableTorque(254, 0);

@@ -186,6 +186,13 @@ void jsonCmdReceiveHandler(){
 	case CMD_TORQUE_CTRL: servoTorqueCtrl(254,
 												jsonCmdReceive["cmd"]);
 												break;
+	case CMD_SERVO_TORQUE: singleServoTorque(
+												jsonCmdReceive["id"],
+												jsonCmdReceive["cmd"]);
+												break;
+	case CMD_SERVO_CALIBRATE: singleServoCalibrate(
+												jsonCmdReceive["id"]);
+												break;
 
 
 	case CMD_CREATE_MISSION:

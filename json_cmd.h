@@ -191,6 +191,16 @@
 //  on: {"T":210,"cmd":1}
 #define CMD_TORQUE_CTRL 210
 
+// CUSTOM: torque on/off for ONE servo, without moving anything.
+// On: the goal is first set to the present position, so the servo holds where it is.
+// {"T":211,"id":12,"cmd":0}
+#define CMD_SERVO_TORQUE 211
+
+// CUSTOM: calibrate ONE servo's middle (current position becomes 2048), then leave its torque OFF.
+// Turn torque back on with T:211 so it holds where it is instead of jumping to a stale goal.
+// {"T":212,"id":12}
+#define CMD_SERVO_CALIBRATE 212
+
 
 
 // === === === mission & steps edit. === === ===
