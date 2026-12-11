@@ -207,6 +207,12 @@
 // {"T":213,"joint":2,"rad":0}
 #define CMD_JOINT_CALIBRATE_AT 213
 
+// CUSTOM: read or write one byte register of one servo, limited to tuning registers:
+// 21 P gain, 22 D gain, 23 I gain (RAM; reset at boot), 26 CW dead band, 27 CCW dead band
+// (EEPROM; permanent). Omit "value" to read. Replies {"T":214,"id":N,"addr":A,"value":V}.
+// {"T":214,"id":14,"addr":26}  {"T":214,"id":14,"addr":26,"value":2}
+#define CMD_SERVO_REGISTER 214
+
 
 
 // === === === mission & steps edit. === === ===

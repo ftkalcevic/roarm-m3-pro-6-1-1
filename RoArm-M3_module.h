@@ -454,6 +454,25 @@ int RoArmM3_handJointCtrlRad(byte returnType, double radInput, u16 speedInput, u
 }
 
 
+// CUSTOM: read/write a whitelisted byte register of one servo (T:214).
+void servoRegister(byte id, byte addr, int value){
+  bool eeprom = (addr == SMS_STS_CW_DEAD || addr == SMS_STS_CCW_DEAD);
+  bool ram = (addr == ST_PID_P_ADDR || addr == ST_PID_D_ADDR || addr == ST_PID_I_ADDR);
+  if(id < 1 || id > 253 || !(eeprom || ram)){
+    Serial.println("{\"T\":214,\"error\":\"id or addr not allowed\"}");
+    return;
+  }
+  if(value >= 0 && value <= 254){
+    if(eeprom){st.unLockEprom(id);}
+    st.writeByte(id, addr, (u8)value);
+    if(eeprom){st.LockEprom(id);}
+    delay(10);
+  }
+  int v = st.readByte(id, addr);
+  Serial.println("{\"T\":214,\"id\":" + String(id) + ",\"addr\":" + String(addr) + ",\"value\":" + String(v) + "}");
+}
+
+
 // CUSTOM: calibrate a servo so its present position reads "desired" steps.
 // Offset register (addr 31) is sign-magnitude, bit 11 = sign, range +/-2047.
 static int ofsDecode(int raw){ return (raw & 0x800) ? -(raw & 0x7FF) : (raw & 0x7FF); }

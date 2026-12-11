@@ -193,6 +193,11 @@ void jsonCmdReceiveHandler(){
 	case CMD_SERVO_CALIBRATE: singleServoCalibrate(
 												jsonCmdReceive["id"]);
 												break;
+	case CMD_SERVO_REGISTER: servoRegister(
+												jsonCmdReceive["id"],
+												jsonCmdReceive["addr"],
+												jsonCmdReceive["value"] | -1);
+												break;
 	case CMD_JOINT_CALIBRATE_AT: RoArmM3_calibrateJointAt(
 												jsonCmdReceive["joint"],
 												jsonCmdReceive["rad"] | 0.0);
