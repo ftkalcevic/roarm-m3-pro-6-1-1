@@ -61,6 +61,8 @@ Custom serial commands added to Waveshare's JSON protocol:
 Other firmware changes: feedback streams continuously (`InfoPrint = 2`); shoulder and elbow boot
 with servo gains P=16 **I=4** (removes gravity sag).
 
+Serial: **921600 baud** (since 2026-12-11; was 115200). Feedback streams at about 59 Hz.
+
 Opening the serial port resets the ESP32 and the arm drives to its power-on pose.
 
 To restore the previous custom firmware (full flash write, wipes the current firmware):

@@ -52,7 +52,7 @@ void setup() {
   cmdQueue = xQueueCreate(CMD_QUEUE_LEN, CMD_MAX_LEN);
   
   espNowMessage.magic = 0xA5A5A5A5;// 固定值 0xA5A5A5A5，保证是合法数据
-  Serial.begin(115200);
+  Serial.begin(921600);  // was 115200: feedback alone used 70% of the link and slowed the main loop to ~45 ms
   Wire.begin(S_SDA, S_SCL);
   while(!Serial) {}
 

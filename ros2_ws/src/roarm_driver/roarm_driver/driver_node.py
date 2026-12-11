@@ -63,7 +63,7 @@ class RoArmDriver(Node):
     def __init__(self):
         super().__init__('roarm_driver')
         self.declare_parameter('port', '/dev/ttyUSB0')
-        self.declare_parameter('baud', 115200)
+        self.declare_parameter('baud', 921600)  # firmware from 2026-12-11; older firmware: 115200
         self.declare_parameter('joint_map', '')
         self.declare_parameter('enable_commands', False)
         self.declare_parameter('speed', 200)          # servo steps/s (4096 steps/rev). 0 would mean MAX speed: refused.

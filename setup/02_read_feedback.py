@@ -21,7 +21,7 @@ LOAD_KEYS = {"tB": "base", "tS": "shoulder", "tE": "elbow", "tER": "elb_roll", "
 
 ser = serial.Serial()
 ser.port = PORT
-ser.baudrate = 115200
+ser.baudrate = 921600  # 115200 for firmware before 2026-12-11
 ser.timeout = 0.2
 # Set DTR/RTS low before opening, to reduce the chance of resetting the ESP32
 # (a reset makes the arm drive to its power-on pose).
