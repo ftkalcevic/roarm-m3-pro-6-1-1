@@ -110,6 +110,10 @@ class RoArmDriver(Node):
         self.declare_parameter('track_gain', 6.0)         # 1/s; in-motion sag correction (0 = off). Settable while running. 6 tested 2026-12-11
         self.declare_parameter('track_delay', 0.05)       # s; compare the arm with the plan this long ago (feedback delay)
         self.declare_parameter('track_fade_speed', 0.05)  # rad/s; tracking fades out below this planned joint speed
+        self.declare_parameter('stop_time', 0.3)          # s; a cancelled or replaced move brakes smoothly over this
+        self.declare_parameter('start_kick', 0.0)         # servo steps; push the command ahead at the start of a move
+                                                          # to break static friction (0 = off). Settable while running.
+        self.declare_parameter('start_kick_time', 0.5)    # s; the kick fades out within this (or a third of the move)
         self.declare_parameter('init_tolerance', 0.07)
         self.declare_parameter('trajectory_action', 'arm_controller/follow_joint_trajectory')
         self.declare_parameter('trajectory_start_tolerance', 0.1)   # rad; a t=0 point must be this near the arm
@@ -176,6 +180,10 @@ class RoArmDriver(Node):
         self.move_gen = 0          # bumped to stop a move in progress
         self.motion_active = False
         self.traj_lock = threading.Lock()
+        self.stop_soft = True          # how the current stop request wants the arm stopped
+        self.hard_stops = 0            # bumped by stops that must not brake (joint_command, torque, reboot)
+        self.stream_idle = threading.Event()
+        self.stream_idle.set()
         self.traj_goal = None
         self.traj_replaced = None
         gp = self.get_parameter
@@ -199,6 +207,9 @@ class RoArmDriver(Node):
         self.track_gain = float(gp('track_gain').value)
         self.track_delay = float(gp('track_delay').value)
         self.track_fade = float(gp('track_fade_speed').value)
+        self.stop_time = float(gp('stop_time').value)
+        self.start_kick = float(gp('start_kick').value)
+        self.start_kick_time = float(gp('start_kick_time').value)
         # Per joint: commanded minus intended position left by the last move_to (its sag correction). The next
         # move starts from there and plans in intended positions. Cleared by anything else that commands.
         self.move_offset = {}
@@ -250,7 +261,7 @@ class RoArmDriver(Node):
                         self.get_logger().warn('ESP32 rebooted; forgetting held targets and limp joints')
                     self.targets = {}
                     self.limp = set()
-                    self.stop_move('ESP32 rebooted')
+                    self.stop_move('ESP32 rebooted', soft=False)
                     self.move_offset = {}
                     self.gains_pending = self.enable_commands and self.servo_i >= 0
                 continue
@@ -335,6 +346,12 @@ class RoArmDriver(Node):
         tg = float(new.get('track_gain', self.track_gain))
         if not 0.0 <= tg <= 20.0:
             return SetParametersResult(successful=False, reason='track_gain must be 0-20 (1/s)')
+        kick = float(new.get('start_kick', self.start_kick))
+        if not 0.0 <= kick <= 20.0:
+            return SetParametersResult(successful=False, reason='start_kick must be 0-20 steps')
+        if 'start_kick' in new:
+            self.start_kick = kick
+            self.get_logger().info(f'start_kick {kick:g} steps')
         if any(k in new for k in ('speed', 'acc', 'max_command_rate')):
             self.speed, self.acc, self.min_cmd_period = speed, acc, 1.0 / rate
             self.get_logger().info(f'speed {speed}, acc {acc}, max_command_rate {rate:g} Hz')
@@ -347,7 +364,8 @@ class RoArmDriver(Node):
         now = time.monotonic()
         if now - self.last_cmd_time < self.min_cmd_period:
             return
-        self.stop_move('joint_command received')
+        self.stop_move('joint_command received', soft=False)
+        self.stream_idle.wait(timeout=0.2)    # don't let a last streamed command land after this one
         self.move_offset = {}
         cmd = self.build_command(dict(zip(msg.name, msg.position)))
         if cmd is None:
@@ -429,20 +447,54 @@ class RoArmDriver(Node):
     def publish_move(self, **kw):
         self.move_pub.publish(String(data=json.dumps(kw, separators=(',', ':'))))
 
-    def stop_move(self, why):
-        """Stop whatever motion is running (move_to or trajectory); the arm stops at its last streamed point."""
+    def stop_move(self, why, soft=True):
+        """Stop whatever motion is running (move_to or trajectory).
+        soft: brake smoothly to a stop over stop_time (cancel, a new move). Otherwise stop at the last streamed point
+        at once (something else is taking over, or something is wrong)."""
+        if not soft:
+            self.hard_stops += 1
         if self.motion_active:
+            self.stop_soft = soft
             self.move_gen += 1
-            self.get_logger().warn(f'move stopped: {why}')
+            self.get_logger().warn(f'move stopped: {why}' + (' (braking)' if soft else ''))
             if self.enable_commands:
                 self.publish_move(state='stopped', reason=why)
 
     def start_motion(self, why):
-        """Stop any running motion and claim a new generation number for the next one."""
+        """Stop any running motion (braking it), wait until it has stopped, and claim a generation number."""
         self.stop_move(why)
         self.move_gen += 1
         self.motion_active = True
+        if not self.stream_idle.wait(timeout=self.stop_time + 0.5):
+            self.get_logger().warn('previous motion did not finish braking in time')
         return self.move_gen
+
+    def brake(self, p, v):
+        """Bring a stream moving at velocity v (rad/s) at position p (commanded, URDF) smoothly to rest: speed falls
+        as 1 - minjerk over stop_time, covering v * stop_time / 2. A hard stop interrupts it."""
+        hard0 = self.hard_stops
+        Tb = self.stop_time
+        period = 1.0 / self.stream_rate
+        t0 = time.monotonic()
+        k = 1
+        while True:
+            u = min(1.0, k * period / Tb)
+            g = u - (2.5 * u ** 4 - 3 * u ** 5 + u ** 6)     # integral of (1 - minjerk) from 0 to u
+            if self.hard_stops != hard0 or time.monotonic() - self.last_fb_time > 0.5:
+                return
+            cmd = self.build_command({n: p[n] + v[n] * Tb * g for n in p}, quiet=True)
+            if cmd is None:
+                return
+            cmd['T'] = self.stream_t
+            cmd['spd'] = self.stream_speed
+            cmd['acc'] = self.stream_acc
+            self.write(cmd)
+            if u >= 1.0:
+                return
+            k += 1
+            delay = t0 + k * period - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
 
     def end_motion(self, gen):
         if gen == self.move_gen:
@@ -503,7 +555,18 @@ class RoArmDriver(Node):
         and track_gain * error * dt is added to that joint's offset, weighted by how fast the plan moves the joint
         (fading to nothing near standstill, where static friction would make it hunt). The offset is then held.
         on_tick(t, plan): called about 10 times a second; return a string to abort with that reason.
+        A soft stop (stop_move) brakes the stream to rest; a hard stop leaves it at the last streamed point.
+        Start kick (track moves only): each moving joint's command is pushed start_kick steps ahead in its direction of
+        motion as the move starts and faded back out within start_kick_time, so the joint breaks static friction
+        as the plan starts instead of after it; tracking pauses for that joint meanwhile.
         Returns the final commanded positions, or None if stopped."""
+        self.stream_idle.clear()
+        try:
+            return self._stream(gen, plan, state, carry, track, on_tick)
+        finally:
+            self.stream_idle.set()
+
+    def _stream(self, gen, plan, state, carry, track, on_tick):
         period = 1.0 / self.stream_rate
         carry = carry or {}
         joints = plan.joints
@@ -514,11 +577,33 @@ class RoArmDriver(Node):
         t0 = time.monotonic()
         k = 0
         tick_every = max(1, int(round(self.stream_rate / 10)))
+        kick = {}
+        Tk = min(self.start_kick_time, T / 3)
+        if track and self.start_kick > 0 and Tk > 0:
+            L = self.start_kick * STEP_RAD
+            for n in joints:
+                d = plan.goal[n] - plan.pos(n, 0.0)
+                if self.by_name[n].correct and abs(d) > 2 * L:
+                    kick[n] = math.copysign(L, d)
+
+        def bump(t):
+            """0 -> 1 over the first fifth of Tk, then smoothly back to 0 at Tk."""
+            if t >= Tk:
+                return 0.0
+            u = t / Tk
+            return minjerk(u / 0.2) if u < 0.2 else 1.0 - minjerk((u - 0.2) / 0.8)
+
+        last_out, last_v = None, None
+
+        def stopped():
+            if self.stop_soft and last_out is not None:
+                self.brake(last_out, last_v)
+            return None
         self.publish_move(state=state, duration=round(T, 3), goal={n: round(v, 4) for n, v in plan.goal.items()},
                           **({'track_gain': gain} if track else {}))
         while True:
             if gen != self.move_gen:
-                return None
+                return stopped()
             if time.monotonic() - self.last_fb_time > 0.5:
                 self.get_logger().error('feedback stopped during a move; stopping')
                 self.publish_move(state='stopped', reason='feedback stopped')
@@ -529,19 +614,22 @@ class RoArmDriver(Node):
                 why = on_tick(t, plan)
                 if why:
                     self.publish_move(state='stopped', reason=why)
-                    return None
+                    return stopped()
+            b = bump(t) if kick else 0.0
             if gain > 0:
                 for n in joints:
                     j = self.by_name[n]
                     if not j.correct or j.fb not in self.last_fw:
                         continue
+                    if n in kick and b > 0:
+                        continue
                     w = min(1.0, abs(plan.vel(n, t)) / self.track_fade)
                     e = plan.pos(n, max(0.0, t - self.track_delay)) - self.measured(j)
                     integ[n] += gain * e * period * w
                     integ[n] = min(max(integ[n], -self.max_correction), self.max_correction)
-            out = {n: plan.pos(n, t) + fade[n] * (1 - minjerk(s)) + integ[n] for n in joints}
+            out = {n: plan.pos(n, t) + fade[n] * (1 - minjerk(s)) + integ[n] + kick.get(n, 0.0) * b for n in joints}
             if gen != self.move_gen:
-                return None
+                return stopped()
             cmd = self.build_command(out, quiet=True)
             if cmd is None:
                 self.publish_move(state='stopped', reason='command refused (see log)')
@@ -550,8 +638,9 @@ class RoArmDriver(Node):
             cmd['spd'] = self.stream_speed
             cmd['acc'] = self.stream_acc
             self.write(cmd)
+            last_out, last_v = out, {n: plan.vel(n, t) for n in joints}
             if track:
-                self.move_offset = {n: out[n] - plan.pos(n, t) for n in joints}
+                self.move_offset = {n: out[n] - plan.pos(n, t) - kick.get(n, 0.0) * b for n in joints}
             if t >= T:
                 return out
             k += 1
@@ -680,12 +769,22 @@ class RoArmDriver(Node):
             pos.append(dict(zip(names, map(float, p.positions))))
             vel.append(dict(zip(names, map(float, p.velocities))) if have_vel else None)
             acc.append(dict(zip(names, map(float, p.accelerations))) if have_acc else None)
+        # wait for a start time in the future
+        st = tr.header.stamp
+        if st.sec or st.nanosec:
+            delay = (st.sec + st.nanosec * 1e-9) - self.get_clock().now().nanoseconds * 1e-9
+            if delay > 0:
+                if delay > 10:
+                    return self.traj_fail(goal_handle, R.INVALID_GOAL, f'start time is {delay:.1f} s away')
+                time.sleep(delay)
+        gen = self.start_motion('trajectory')     # brakes a running motion to rest first
         # start from where the arm is (intended position, without the sag offset we are holding)
         carry = {n: self.move_offset.get(n, 0.0) for n in names}
         start = {n: self.commanded(self.by_name[n]) - carry[n] for n in names}
         far = {n: round(pos[0][n] - start[n], 3) for n in names if abs(pos[0][n] - start[n]) > self.traj_start_tol}
         if times[0] == 0.0:
             if far:
+                self.end_motion(gen)
                 return self.traj_fail(goal_handle, R.INVALID_GOAL,
                                       f'first point (t=0) is too far from where the arm is: {far} rad')
             pos[0] = dict(start)      # avoid a small jump to MoveIt's idea of the start
@@ -697,25 +796,18 @@ class RoArmDriver(Node):
         try:
             plan = SplinePlan(times, pos, vel if have_vel else None, acc if have_acc else None)
         except ValueError as e:
+            self.end_motion(gen)
             return self.traj_fail(goal_handle, R.INVALID_GOAL, str(e))
         vmax = self.servo_speed_limit()
         fast = {n: round(plan.peak_speed(n), 3) for n in names if plan.peak_speed(n) > vmax}
         if fast:
+            self.end_motion(gen)
             return self.traj_fail(goal_handle, R.INVALID_GOAL,
                                   f'too fast for the servo speed limit ({vmax:.2f} rad/s): peak speeds {fast}')
         # tolerances (0 or absent = default / not checked)
         path_tol = {t.name: t.position for t in g.path_tolerance if t.position > 0}
         goal_tol = {n: self.traj_goal_tol for n in names}
         goal_tol.update({t.name: t.position for t in g.goal_tolerance if t.position > 0})
-        # wait for a start time in the future
-        st = tr.header.stamp
-        if st.sec or st.nanosec:
-            delay = (st.sec + st.nanosec * 1e-9) - self.get_clock().now().nanoseconds * 1e-9
-            if delay > 0:
-                if delay > 10:
-                    return self.traj_fail(goal_handle, R.INVALID_GOAL, f'start time is {delay:.1f} s away')
-                time.sleep(delay)
-        gen = self.start_motion('trajectory')
         fb = FollowJointTrajectory.Feedback(joint_names=names)
         path_broken = []
 
@@ -743,7 +835,7 @@ class RoArmDriver(Node):
         if res['state'] != 'done':
             if goal_handle.is_cancel_requested:
                 goal_handle.canceled()
-                return R(error_code=R.SUCCESSFUL, error_string='cancelled; stopped at the last streamed point')
+                return R(error_code=R.SUCCESSFUL, error_string='cancelled; braked to a stop')
             if path_broken:
                 goal_handle.abort()
                 return R(error_code=R.PATH_TOLERANCE_VIOLATED, error_string=path_broken[0])
@@ -762,7 +854,8 @@ class RoArmDriver(Node):
 
     # ---- torque / calibration ----
     def on_set_torque(self, req, resp):
-        self.stop_move('set_torque')
+        self.stop_move('set_torque', soft=False)
+        self.stream_idle.wait(timeout=0.2)
         self.move_offset = {}
         unknown = [n for n in req.joints if n not in self.by_name]
         no_ids = [n for n in req.joints if n in self.by_name and not self.by_name[n].servos]
@@ -791,7 +884,8 @@ class RoArmDriver(Node):
         return resp
 
     def on_calibrate(self, req, resp):
-        self.stop_move('calibrate')
+        self.stop_move('calibrate', soft=False)
+        self.stream_idle.wait(timeout=0.2)
         self.move_offset = {}
         j = self.by_name.get(req.joint)
         if j is None or not j.servos:

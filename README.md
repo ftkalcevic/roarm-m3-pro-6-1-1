@@ -113,8 +113,8 @@ exactly like `move_to`, with the same in-motion sag tracking and end-of-move cor
   or speeds over the servo speed limit (about 0.78 rad/s at `stream_speed` 600).
 - Path tolerances in the goal are checked while moving; goal tolerances (default 0.02 rad,
   `trajectory_goal_tolerance`) after the corrections.
-- A new trajectory replaces a running one; cancelling stops at the last streamed point;
-  `move_to`, `joint_command`, `set_torque` or a reboot also stop it.
+- A new trajectory replaces a running one; cancelling brakes it to a stop; `move_to`,
+  `joint_command`, `set_torque` or a reboot also stop it.
 
 ```bash
 python3 ros2_ws/src/roarm_driver/tools/traj_test.py shoulder_rotate,elbow_rotate \
@@ -150,8 +150,14 @@ correction afterwards: on the arm (2026-12-11) gain 6 built up the shoulder's 1.
 elbow's 2 deg of sag correction during the move, which then arrived in one motion with no visible
 correction, 0.26-0.29 deg from target. End-of-move corrections only run for errors over
 `correct_tolerance` (4 steps, 0.35 deg, about the friction band at P=32). A new
-`move_to`, a `/roarm/joint_command`, `set_torque` or `calibrate` stops a move in progress; the
-arm stops at the last streamed point.
+`move_to`, a `/roarm/joint_command`, `set_torque` or `calibrate` stops a move in progress.
+A cancel or a new move brakes it smoothly to rest over `stop_time` (0.3 s); `joint_command`,
+`set_torque`, `calibrate`, a reboot or lost feedback stop it at once.
+
+Start kick (`start_kick`, servo steps, default 0 = off, settable while running): at the start
+of a move each moving joint's command is pushed that many steps ahead in its direction of
+motion, then faded back out within `start_kick_time` (0.5 s), so the joint breaks static
+friction as the plan starts instead of about 0.4 s later.
 
 With commands enabled the driver sets the servo gains on the shoulder and elbow to **P=32, I=0**
 at start and after every ESP32 reboot (RAM only; parameters `servo_p` and `servo_i`, launch
