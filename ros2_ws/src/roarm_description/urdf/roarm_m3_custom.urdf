@@ -1,0 +1,207 @@
+<?xml version="1.0"?>
+<!-- http://wiki.ros.org/urdf/XML/link -->
+<!-- Copied from ~/git/roarm3.6/urdf/model.urdf on 2026-12-11; mesh paths changed to roarm_description (spaces in file names replaced by underscores). -->
+<robot name="simple_robot">
+	<link name="base_link">
+        <!--
+		<visual>
+			<geometry>
+				<cylinder length="0.0836" radius="0.021"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0.0418" />
+			<material name="yellow">
+				<color rgba="1 1 0 0.5" />
+			</material>
+		</visual>
+		<visual>
+			<geometry>
+                <box size="0.092 0.081 0.0726" />
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0.0363" />
+			<material name="yellow2">
+				<color rgba="1 1 0 0.5" />
+			</material>
+		</visual>
+        -->
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3-S_Base.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+	<link name="shoulder_link">
+        <!--
+		<visual>
+			<geometry>
+                <box size="0.054778 0.075667 0.049459" />
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0.0247295" />
+			<material name="yellow2">
+				<color rgba="1 1 0 0.5" />
+			</material>
+		</visual>
+        -->
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3-S_Shoulder.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+	<link name="upper_arm_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3-S_Upper_Arm.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+	<link name="elbow_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_elbow.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="1.570796327 1.570796327 3.141592654" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+	<link name="elbow_roll_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_Elbow_Roll.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="1.570796327 -1.570796327 1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+    <link name="wrist_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_Wrist.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 -1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+    <link name="hand_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm3_Hand.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="3.14159 0 1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+    <link name="thumb_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_Thumb.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 1.570796327 1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+	</link>
+
+
+
+
+
+
+
+    <joint name="base_rotate" type="revolute">
+        <parent link="base_link"/>
+        <child link="shoulder_link"/>
+        <origin xyz="0 0 0.0836" rpy="0 0 0" />
+        <axis xyz="0 0 -1" />
+        <limit lower="-3.1416" upper="3.1416" effort="0" velocity="0" />
+    </joint>
+    <joint name="shoulder_rotate" type="revolute">
+        <parent link="shoulder_link"/>
+        <child link="upper_arm_link"/>
+        <origin xyz="0 0 0.039459" rpy="0 0 0" />
+        <axis xyz="0 1 0" />
+        <limit lower="-1.570796327" upper="1.570796327" effort="0" velocity="0" />
+    </joint>
+    <joint name="elbow_rotate" type="revolute">
+        <parent link="upper_arm_link"/>
+        <child link="elbow_link"/>
+        <origin xyz="0.030002 0 0.236815" rpy="0 0 0" />
+        <axis xyz="0 1 0" />
+        <limit lower="-1.570796" upper="3.1416" effort="0" velocity="0" />
+    </joint>
+    <joint name="elbow_roll" type="revolute">
+        <parent link="elbow_link"/>
+        <child link="elbow_roll_link"/>
+        <!-- -90 deg about the forearm (Z) axis: at elbow_roll = 0 the real elbow roll link, wrist and hand
+             sit 90 deg round from the original model (2026-12-11) -->
+        <origin xyz="0 0 0.058546" rpy="0 0 -1.570796327" />
+        <axis xyz="0 0 1" />
+        <limit lower="-3.1416" upper="3.1416" effort="0" velocity="0" />
+    </joint>
+    <joint name="wrist_rotate" type="revolute">
+        <parent link="elbow_roll_link"/>
+        <child link="wrist_link"/>
+        <origin xyz="-0.003258 0 0.107293" rpy="0 0 0" />
+        <axis xyz="0 1 0" />
+        <limit lower="-1.57" upper="1.57" effort="0" velocity="0" />
+    </joint>
+    <joint name="wrist_roll" type="revolute">
+        <parent link="wrist_link"/>
+        <child link="hand_link"/>
+        <origin xyz="-0.013813 0 0.054458" rpy="0 0 0" />
+        <axis xyz="0 0 1" />
+        <limit lower="-3.14159" upper="3.14159" effort="0" velocity="0" />
+    </joint>
+    <joint name="gripper" type="revolute">
+        <parent link="hand_link"/>
+        <child link="thumb_link"/>
+        <origin xyz="0 0 0.053251" rpy="0 0 0" />
+        <axis xyz="1 0 0" />
+        <limit lower="0" upper="1.57" effort="0" velocity="0" />
+    </joint>
+
+
+
+
+
+
+
+</robot>
+

@@ -1,0 +1,10 @@
+# Read or write one tuning register on all of a joint's servos (firmware T:214).
+# addr: 21 P, 22 D, 23 I (temporary, reset at boot); 26 CW dead band, 27 CCW dead band (permanent, in the servo).
+# value: -1 to read only.
+string joint
+uint8 addr
+int16 value
+---
+bool success
+string message
+int16[] values     # value read back from each servo, in the joint map's servo order

@@ -1,0 +1,11 @@
+# Permanently store the joint's calibration in its servo(s), so that its CURRENT position
+# reads as `angle` (URDF convention; 0 = the URDF zero pose). The joint must be limp
+# (SetTorque enable=false) and held still at a measured angle. It stays limp afterwards;
+# turn torque back on with SetTorque.
+# Note: for elbow_rotate, URDF 0 = forearm straight in line with the upper arm.
+string joint
+float64 angle      # measured angle; default 0
+bool degrees       # true: angle is in degrees
+---
+bool success
+string message

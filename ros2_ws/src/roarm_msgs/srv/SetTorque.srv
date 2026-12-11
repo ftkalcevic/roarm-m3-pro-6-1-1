@@ -1,0 +1,7 @@
+# Turn servo torque on or off for whole joints (all of a joint's servos), without moving anything.
+# enable=false: the joint goes limp (support it!). enable=true: it holds where it is.
+string[] joints
+bool enable
+---
+bool success
+string message

@@ -1,3 +1,116 @@
 # RoArm-M3 Pro (custom) on a Jetson Orin Nano
 
-Work in progress.
+A Waveshare RoArm-M3 Pro, modified with an extra **elbow (forearm) roll** joint, controlled
+from a Jetson Orin Nano (JetPack 7.2.1, Ubuntu 24.04) running ROS 2 Jazzy over USB serial.
+Visualised in Lichtblick (or Foxglove) on a PC through `foxglove_bridge`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `setup/01_install_ros2_jazzy.sh` | Installs ROS 2 Jazzy ros-base, dev tools, rosdep, colcon, foxglove-bridge |
+| `setup/02_read_feedback.py` | Stand-alone serial check: reads the arm's JSON feedback (sends only `{"T":105}`) |
+| `firmware/RoArm-M3_custom/` | ESP32 firmware: Waveshare's 2026-07-01 release plus the custom changes (see its git history) |
+| `firmware/backup/` | Full 4 MB flash image of the arm's *previous* custom firmware, with SHA-256 |
+| `ros2_ws/src/roarm_description/` | URDF + meshes: `roarm_m3_custom.urdf` (this arm) and `roarm_m3.urdf` (stock M3) |
+| `ros2_ws/src/roarm_driver/` | Serial driver node, joint maps, launch file, test tools |
+| `ros2_ws/src/roarm_msgs/` | `JointTable` message and the driver's services |
+
+`~/roarm_ws` is a symlink to `ros2_ws/` so older commands keep working.
+
+## The arm
+
+| Joint (URDF) | Firmware joint | Feedback key | `T:102` key | Servo IDs |
+|---|---|---|---|---|
+| `base_rotate` | 1 | `b` | `base` | 11 |
+| `shoulder_rotate` | 2 | `s` | `shoulder` | 12 + 13 (mirrored pair) |
+| `elbow_rotate` | 3 | `e` | `elbow` | 14 |
+| `elbow_roll` (custom) | 7 | `er` | `elbowRoll` | 18 (labelled "#6" on the servo) |
+| `wrist_rotate` | 4 | `t` | `wrist` | 15 |
+| `wrist_roll` | 5 | `r` | `roll` | 16 |
+| `gripper` | 6 | `g` | `hand` | 17 |
+
+Elbow roll: + is the right-hand rule about the elbow-to-wrist axis; limits +/-pi (cable wrap is
+the only mechanical limit).
+
+## Firmware
+
+Build tools (no sudo needed): `arduino-cli` in `~/.local/bin`, ESP32 core **3.0.7** (matches
+Waveshare's ESP-IDF 5.1.4 build), libraries: SCServo 1.0.2, **INA219_WE 1.3.8** (1.4 renamed its
+constants), ArduinoJson 7, Adafruit SSD1306/GFX/BusIO, ESP Async WebServer, **Async TCP**.
+
+```bash
+cd firmware/RoArm-M3_custom
+~/.local/bin/arduino-cli compile -b esp32:esp32:esp32:PartitionScheme=default --output-dir build .
+# stop anything using the port first; flashing reboots the arm to its power-on pose
+~/.local/bin/arduino-cli upload  -p /dev/ttyUSB0 -b esp32:esp32:esp32:PartitionScheme=default --input-dir build .
+```
+
+The app uses 99% of its 1280 KB partition (about 12 KB free).
+
+Custom serial commands added to Waveshare's JSON protocol:
+
+| Command | Meaning |
+|---|---|
+| `{"T":101,"joint":7,...}`, `"elbowRoll"` in `T:102`, `"er"` in `T:122` | elbow roll; absent = hold |
+| `{"T":211,"id":N,"cmd":0/1}` | torque off/on for one servo, no movement (on = hold where it is) |
+| `{"T":212,"id":N}` | set one servo's current position as its middle, leave torque off |
+| `{"T":213,"joint":N,"rad":r}` | calibrate a joint so its current position reads `r` (firmware angle) |
+| `{"T":214,"id":N,"addr":A[,"value":V]}` | read/write servo registers 21/22/23 (P/D/I) and 26/27 (dead band) |
+
+Other firmware changes: feedback streams continuously (`InfoPrint = 2`); shoulder and elbow boot
+with servo gains P=16 **I=4** (removes gravity sag).
+
+Opening the serial port resets the ESP32 and the arm drives to its power-on pose.
+
+To restore the previous custom firmware (full flash write, wipes the current firmware):
+`esptool --port /dev/ttyUSB0 write_flash 0 firmware/backup/roarm_m3_custom_backup_2026-12-11.bin`
+(esptool comes with the ESP32 core: `PYTHONPATH=~/.arduino15/packages/esp32/tools/esptool_py/4.6 python3 -m esptool ...`).
+
+## Settings stored in the servos (not in any file here)
+
+Set on 2026-12-11; they survive reflashing. Read them back with `/roarm/servo_register`.
+
+- **Calibration (middle position):** base (11), shoulder (12, 13; corrected 4.3 deg) and elbow (14).
+- **Dead band 2 steps** (registers 26 and 27): elbow (14) and shoulder (12, 13). Stops the
+  integral term hunting across gear backlash. Other servos: 0.
+
+## ROS 2
+
+```bash
+cd ros2_ws && colcon build --symlink-install
+source ros2_ws/install/setup.bash
+ros2 launch roarm_driver roarm.launch.py                        # read-only
+ros2 launch roarm_driver roarm.launch.py enable_commands:=true  # accept commands and services
+ros2 launch roarm_driver roarm.launch.py model:=roarm_m3        # stock arm
+```
+
+The launch starts the driver, `robot_state_publisher` and `foxglove_bridge` (port 8765).
+
+Topics: `/joint_states`, `/roarm/joint_table` (one row per joint, for a Table panel on
+`/roarm/joint_table.joints`), `/roarm/feedback_raw`, and `/roarm/joint_command` (input:
+`sensor_msgs/JointState`, absolute targets by joint name; joints not named hold).
+
+Services (with `enable_commands:=true`): `/roarm/set_torque`, `/roarm/calibrate`
+(optional `angle`, `degrees`), `/roarm/set_gains` (until reboot), `/roarm/servo_register`.
+Joint commands are refused while any joint is limp.
+
+The joint map (`roarm_driver/config/roarm_m3_custom.yaml`) holds names, feedback/command keys,
+sign/offset, limits, servo IDs and calibration poses. Add a joint there, not in code.
+
+Tools in `roarm_driver/tools/`: `gain_sweep.py`, `step_test.py`, `hold_watch.py` (gain tuning),
+`push_urdf.py` (update the running model without a restart).
+
+### URDF
+
+`roarm_m3_custom.urdf` is the owner's model (originally `~/git/roarm3.6/urdf/model.urdf`) with
+mesh paths changed to `package://roarm_description/...` (spaces in mesh names replaced by
+underscores; `foxglove_bridge` won't serve them otherwise) and one fix: the `elbow_roll` joint
+origin is rotated -90 deg about Z. At an elbow-roll reading of 0 the real wrist hinge is at 90 deg
+to the elbow hinge.
+
+### Lichtblick / Foxglove
+
+Connect to `ws://<jetson-ip>:8765`. In the 3D panel set **Scene > Mesh up axis = Z-up** (the
+default Y-up lays every STL on its side), and add the model as a URDF custom layer from the
+`/robot_description` topic.

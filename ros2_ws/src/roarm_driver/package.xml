@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>roarm_driver</name>
+  <version>0.1.0</version>
+  <description>Serial driver for the Waveshare RoArm-M3 (stock or with extra joints): publishes joint_states, takes joint commands.</description>
+  <maintainer email="frank@franksworkshop.com.au">frankt</maintainer>
+  <license>MIT</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>roarm_msgs</exec_depend>
+  <exec_depend>python3-serial</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>roarm_description</exec_depend>
+  <exec_depend>foxglove_bridge</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>
