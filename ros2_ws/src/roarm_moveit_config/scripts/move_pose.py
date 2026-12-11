@@ -23,6 +23,7 @@ import argparse
 import math
 import os
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -145,6 +146,25 @@ def solve_position(state, names, limits, target, tol=0.0005, iters=400):
             dq *= 0.1 / step
         q = np.clip(q + dq, lo, hi)
     return None
+
+
+ACTIONS = {GROUP: ('arm_controller/follow_joint_trajectory', 'control_msgs.action.FollowJointTrajectory'),
+           'gripper': ('gripper_controller/gripper_cmd', 'control_msgs.action.GripperCommand')}
+
+
+def wait_for_action(spec, timeout=5.0):
+    from importlib import import_module
+    from rclpy.action import ActionClient
+    name, typ = spec
+    mod, cls = typ.rsplit('.', 1)
+    node = rclpy.create_node('move_pose_wait')
+    client = ActionClient(node, getattr(import_module(mod), cls), name)
+    ok = client.wait_for_server(timeout_sec=timeout)
+    client.destroy()
+    node.destroy_node()
+    time.sleep(0.5)
+    if not ok:
+        print(f'warning: {name} not found after {timeout} s (is the driver running with enable_commands?)')
 
 
 def finish(robot=None, code=0):
@@ -274,7 +294,17 @@ def main():
     if a.plan_only:
         finish(robot)
 
-    status = robot.execute(traj, controllers=[])
+    # Each run is a new process: give ROS discovery time to find the driver's action before sending, and retry
+    # if MoveIt still reports the action server as not connected (nothing has been sent to the arm then).
+    wait_for_action(ACTIONS[group])
+    before = list(current().get_joint_group_positions(group))
+    for attempt in range(3):
+        status = robot.execute(traj, controllers=[])
+        moved = max(abs(x - y) for x, y in zip(before, current().get_joint_group_positions(group)))
+        if status.status != 'ABORTED' or moved > 0.01:
+            break
+        print('execute: not sent (action server not connected yet), retrying', flush=True)
+        time.sleep(1.5)
     print(f'execute: {status.status}')
     print_pose(current(), names, 'after')
     finish(robot, 0 if status.status == 'SUCCEEDED' else 1)
