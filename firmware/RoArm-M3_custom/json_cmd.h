@@ -213,6 +213,16 @@
 // {"T":214,"id":14,"addr":26}  {"T":214,"id":14,"addr":26,"value":2}
 #define CMD_SERVO_REGISTER 214
 
+// CUSTOM: streaming joint command for smooth motion. Same fields as T:102, but only the latest one
+// counts: the serial task keeps it in a single slot (not the command queue), overwriting one the main
+// loop hasn't applied yet, so a stream can never back up or replay stale targets.
+// {"T":215,"base":0,"shoulder":0,"elbow":1.57,"elbowRoll":0,"wrist":0,"roll":0,"hand":3.14,"spd":600,"acc":50}
+#define CMD_JOINTS_STREAM 215
+
+// CUSTOM: streaming counters. Replies {"T":216,"rx":N,"applied":N,"dropped":N}.
+// {"T":216}
+#define CMD_STREAM_STATS 216
+
 
 
 // === === === mission & steps edit. === === ===

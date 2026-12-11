@@ -46,7 +46,7 @@ cd firmware/RoArm-M3_custom
 ~/.local/bin/arduino-cli upload  -p /dev/ttyUSB0 -b esp32:esp32:esp32:PartitionScheme=default --input-dir build .
 ```
 
-The app uses 99% of its 1280 KB partition (about 12 KB free).
+The app uses 99% of its 1280 KB partition (about 11 KB free).
 
 Custom serial commands added to Waveshare's JSON protocol:
 
@@ -57,6 +57,8 @@ Custom serial commands added to Waveshare's JSON protocol:
 | `{"T":212,"id":N}` | set one servo's current position as its middle, leave torque off |
 | `{"T":213,"joint":N,"rad":r}` | calibrate a joint so its current position reads `r` (firmware angle) |
 | `{"T":214,"id":N,"addr":A[,"value":V]}` | read/write servo registers 21/22/23 (P/D/I) and 26/27 (dead band) |
+| `{"T":215,...}` (fields as `T:102`) | streaming joint command: latest wins (single slot, not the queue), so a stream can't back up |
+| `{"T":216}` | streaming counters: `{"T":216,"rx":N,"applied":N,"dropped":N}` |
 
 Other firmware changes: feedback streams continuously (`InfoPrint = 2`); shoulder and elbow boot
 with servo gains P=16 **I=4** (removes gravity sag).
@@ -106,7 +108,9 @@ ros2 topic echo /roarm/move_state     # moving / correcting N / done (with error
 ```
 
 The driver plans a minimum-jerk path (all joints start and finish together, zero speed and
-acceleration at both ends) and streams it to the arm at 40 Hz. When the move ends it measures
+acceleration at both ends) and streams it to the arm at 40 Hz as `T:215` commands (`stream_command:=102` for firmware
+older than 2026-12-11). `move_state` "done" includes the firmware's counts of stream commands
+received, applied and dropped during the move. When the move ends it measures
 each joint's error and makes up to two short correction moves for gravity sag (not on the
 gripper). Errors inside the joints' friction band (about 0.6-1 deg at servo P=16, about 0.3 deg at P=32) don't respond
 to corrections; scaling corrections up (`correction_boost`) made joints jump past the target, so

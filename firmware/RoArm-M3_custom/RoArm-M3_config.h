@@ -6,6 +6,11 @@
 QueueHandle_t cmdQueue;
 #define CMD_MAX_LEN 256
 #define CMD_QUEUE_LEN 50
+// CUSTOM: latest-wins slot for T:215 streaming commands (written by the serial task, read by loop())
+char streamSlot[CMD_MAX_LEN];
+volatile bool streamPending = false;
+volatile uint32_t streamRx = 0, streamApplied = 0, streamDropped = 0;
+portMUX_TYPE streamMux = portMUX_INITIALIZER_UNLOCKED;
 
 // 2: flow feedback.
 // 1: [default]print debug info in serial.

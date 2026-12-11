@@ -193,6 +193,24 @@ void loop() {
     }
 
 
+  // CUSTOM: apply the latest T:215 streaming command, if one arrived since the last pass
+  if (streamPending) {
+    char streamCmd[CMD_MAX_LEN];
+    portENTER_CRITICAL(&streamMux);
+    memcpy(streamCmd, streamSlot, CMD_MAX_LEN);
+    streamPending = false;
+    portEXIT_CRITICAL(&streamMux);
+    JsonDocument streamDoc;
+    if (!deserializeJson(streamDoc, streamCmd)) {
+      RoArmM3_allJointAbsCtrl(
+        streamDoc["base"], streamDoc["shoulder"], streamDoc["elbow"],
+        streamDoc["elbowRoll"] | ELBOW_ROLL_JOINT_RAD,
+        streamDoc["wrist"], streamDoc["roll"], streamDoc["hand"],
+        streamDoc["spd"], streamDoc["acc"]);
+      streamApplied++;
+    }
+  }
+
   unsigned long curr_time = millis();
   if (curr_time - prev_time >= 10){
     constantHandle();

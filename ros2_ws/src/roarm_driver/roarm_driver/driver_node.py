@@ -93,6 +93,7 @@ class RoArmDriver(Node):
         self.declare_parameter('table_rate', 10.0)    # Hz for /roarm/joint_table; 0 disables it
         # move_to
         self.declare_parameter('stream_rate', 40.0)       # Hz; the firmware takes up to ~60 commands/s
+        self.declare_parameter('stream_command', 215)     # 215: latest-wins streaming (firmware from 2026-12-11); 102: older
         self.declare_parameter('stream_speed', 600)       # servo speed limit while streaming, steps/s (above the plan)
         self.declare_parameter('stream_acc', 50)          # servo acceleration while streaming, 1-254
         self.declare_parameter('max_joint_speed', 0.5)    # rad/s peak, for move_to with duration 0
@@ -162,6 +163,10 @@ class RoArmDriver(Node):
         self.move_thread = None
         gp = self.get_parameter
         self.stream_rate = float(gp('stream_rate').value)
+        self.stream_t = int(gp('stream_command').value)
+        if self.stream_t not in (102, 215):
+            raise RuntimeError('stream_command must be 215 or 102')
+        self.stream_stats = None   # last {"T":216,...} reply
         self.stream_speed = int(gp('stream_speed').value)
         self.stream_acc = int(gp('stream_acc').value)
         self.max_joint_speed = float(gp('max_joint_speed').value)
@@ -239,6 +244,8 @@ class RoArmDriver(Node):
             elif d.get('T') == 213:
                 self.calib_result = d
                 self.get_logger().info(f'firmware: {line}')
+            elif d.get('T') == 216:
+                self.stream_stats = d
             elif d.get('T') == 214:
                 self.reg_result = d
                 self.get_logger().info(f'firmware: {line}')
@@ -491,6 +498,7 @@ class RoArmDriver(Node):
             if cmd is None:
                 self.publish_move(state='stopped', reason='command refused (see log)')
                 return None
+            cmd['T'] = self.stream_t
             cmd['spd'] = self.stream_speed
             cmd['acc'] = self.stream_acc
             self.write(cmd)
@@ -511,7 +519,19 @@ class RoArmDriver(Node):
             time.sleep(0.01)
         return True
 
+    def get_stream_stats(self):
+        """Firmware T:215 counters, or None (older firmware, or no reply)."""
+        if self.stream_t != 215:
+            return None
+        self.stream_stats = None
+        self.write({'T': 216})
+        end = time.monotonic() + 0.3
+        while self.stream_stats is None and time.monotonic() < end:
+            time.sleep(0.01)
+        return self.stream_stats
+
     def run_move(self, gen, start, goals, T, carry):
+        stats0 = self.get_stream_stats()
         t_begin = time.monotonic()
         cmd = self.stream(gen, start, goals, T, 'moving', carry=carry, track=True)
         if cmd is None:
@@ -547,7 +567,9 @@ class RoArmDriver(Node):
         errs = {n: round(e, 4) for n, e in err.items()}
         worst = max(abs(e) for e in err.values())
         self.move_offset = {n: cmd[n] - goals[n] for n in goals}
-        self.publish_move(state='done', seconds=round(time.monotonic() - t_begin, 2), corrections=corrections,
+        stats1 = self.get_stream_stats()
+        stream = {k: stats1[k] - stats0[k] for k in ('rx', 'applied', 'dropped')} if stats0 and stats1 else None
+        self.publish_move(state='done', stream=stream, seconds=round(time.monotonic() - t_begin, 2), corrections=corrections,
                           error=errs, error_deg_max=round(math.degrees(worst), 2), tracked_offset=tracked,
                           offset={n: round(v, 4) for n, v in self.move_offset.items()})
         self.get_logger().info(f'move done in {time.monotonic() - t_begin:.2f} s, {corrections} corrections, '

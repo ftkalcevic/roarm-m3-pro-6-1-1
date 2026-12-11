@@ -193,6 +193,17 @@ void jsonCmdReceiveHandler(){
 	case CMD_SERVO_CALIBRATE: singleServoCalibrate(
 												jsonCmdReceive["id"]);
 												break;
+	case CMD_STREAM_STATS: {
+												jsonInfoHttp.clear();
+												jsonInfoHttp["T"] = CMD_STREAM_STATS;
+												jsonInfoHttp["rx"] = streamRx;
+												jsonInfoHttp["applied"] = streamApplied;
+												jsonInfoHttp["dropped"] = streamDropped;
+												String out;
+												serializeJson(jsonInfoHttp, out);
+												Serial.println(out);
+												}
+												break;
 	case CMD_SERVO_REGISTER: servoRegister(
 												jsonCmdReceive["id"],
 												jsonCmdReceive["addr"],
@@ -433,6 +444,14 @@ void serialCtrl() {
         StopFlag=true;
         char tmp[CMD_MAX_LEN];
         while (xQueueReceive(cmdQueue, tmp, 0) == pdPASS) {}
+    }else if(receivedData.indexOf("\"T\":215,") != -1)
+    { // CUSTOM: streaming command: keep only the latest
+        portENTER_CRITICAL(&streamMux);
+        if (streamPending) { streamDropped++; }
+        receivedData.toCharArray(streamSlot, CMD_MAX_LEN);
+        streamPending = true;
+        streamRx++;
+        portEXIT_CRITICAL(&streamMux);
     }else if(receivedData.indexOf("\"T\":999") != -1)
     { StopFlag=false;
     }
