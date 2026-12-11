@@ -1,0 +1,5 @@
+*.bin binary
+*.stl binary
+*.STL binary
+# Waveshare firmware sources use CRLF; keep them as they are
+firmware/RoArm-M3_custom/** -text
