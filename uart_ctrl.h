@@ -25,6 +25,7 @@ void jsonCmdReceiveHandler(){
 												jsonCmdReceive["base"],
 												jsonCmdReceive["shoulder"],
 												jsonCmdReceive["elbow"],
+												jsonCmdReceive["elbow_roll"] | ELBOW_ROLL_JOINT_RAD,  // CUSTOM: optional; absent = hold
 												jsonCmdReceive["wrist"],
 												jsonCmdReceive["roll"],
 												jsonCmdReceive["hand"],
@@ -119,6 +120,7 @@ void jsonCmdReceiveHandler(){
 												jsonCmdReceive["b"],
 												jsonCmdReceive["s"],
 												jsonCmdReceive["e"],
+												jsonCmdReceive["er"] | ELBOW_ROLL_JOINT_ANG,  // CUSTOM: optional, degrees; absent = hold
 												jsonCmdReceive["t"],
 												jsonCmdReceive["r"],
 												jsonCmdReceive["h"],

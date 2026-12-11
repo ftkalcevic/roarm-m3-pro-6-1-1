@@ -10,7 +10,7 @@ QueueHandle_t cmdQueue;
 // 2: flow feedback.
 // 1: [default]print debug info in serial.
 // 0: don't print debug info in serial.
-byte InfoPrint = 1;
+byte InfoPrint = 2;  // CUSTOM: stream {"T":1051} feedback continuously (stock: 1). Change at runtime with {"T":605,"cmd":n}.
 
 uint32_t lastTick = 0;
 uint32_t lastTick_pos = 0;
@@ -65,6 +65,7 @@ bool runNewJsonCmd = false;
 #define ROLL_JOINT     5
 
 #define EOAT_JOINT     6
+#define ELBOW_ROLL_JOINT    7   // CUSTOM: forearm roll between elbow and wrist
 
 
 // define servoID
@@ -90,6 +91,7 @@ bool runNewJsonCmd = false;
 #define WRIST_SERVO_ID   15
 #define ROLL_SERVO_ID    16
 #define GRIPPER_SERVO_ID 17
+#define ELBOW_ROLL_SERVO_ID 18  // CUSTOM: labelled #6 on the arm; feedback slot 7
 
 #define ARM_SERVO_MIDDLE_POS  2047
 #define ARM_SERVO_MIDDLE_ANGLE 180
@@ -219,6 +221,7 @@ double radT;
 double radR;
 
 double radG;
+double radER;  // CUSTOM: elbow roll feedback
 
 
 
@@ -235,6 +238,7 @@ double ELBOW_JOINT_RAD = M_PI/2;
 double WRIST_JOINT_RAD = 0;
 double ROLL_JOINT_RAD = 0;
 double EOAT_JOINT_RAD = M_PI;
+double ELBOW_ROLL_JOINT_RAD = 0;
 double EOAT_JOINT_RAD_BUFFER;
 
 double BASE_JOINT_ANG  = 0;
@@ -243,6 +247,7 @@ double ELBOW_JOINT_ANG = 90.0;
 double WRIST_JOINT_ANG = 0;
 double ROLL_JOINT_ANG = 0;
 double EOAT_JOINT_ANG  = 180.0;
+double ELBOW_ROLL_JOINT_ANG = 0;
 
 // true: torqueLock ON, servo produces torque.
 // false: torqueLock OFF, servo release torque.
@@ -257,16 +262,21 @@ bool RoArmM3_initCheckSucceed  = false;
 // bool RoArmM3_initCheckSucceed   = true;
 
 // // // args for syncWritePos.
-u8  servoID[7] = {11, 12, 13, 14, 15, 16, 17};
-s16 goalPos[7] = {2047, 2047, 2047, 2047, 2047, 2047, 2047};
-u16 moveSpd[7] = {0, 0, 0, 0, 0, 0, 0};
-u8  moveAcc[7] = {ARM_SERVO_INIT_ACC,
+u8  servoID[8] = {11, 12, 13, 14, 15, 16, 17, ELBOW_ROLL_SERVO_ID};
+s16 goalPos[8] = {2047, 2047, 2047, 2047, 2047, 2047, 2047, 2047};
+u16 moveSpd[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+u8  moveAcc[8] = {ARM_SERVO_INIT_ACC,
+			      ARM_SERVO_INIT_ACC,
 			      ARM_SERVO_INIT_ACC,
 			      ARM_SERVO_INIT_ACC,
 			      ARM_SERVO_INIT_ACC,
 			      ARM_SERVO_INIT_ACC,
 			      ARM_SERVO_INIT_ACC,
 			  	  ARM_SERVO_INIT_ACC};
+
+// CUSTOM: elbow (forearm) roll limits; cable wrap is the only mechanical limit.
+double ARM_ELBOW_ROLL_LIMIT_MIN_RAD    = -M_PI/2;
+double ARM_ELBOW_ROLL_LIMIT_MAX_RAD    =  M_PI/2;
 
 
 double ARM_BASE_LIMIT_MIN_RAD     = -M_PI/2;

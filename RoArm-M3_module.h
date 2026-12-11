@@ -21,7 +21,7 @@ struct ServoFeedback {
   byte mode;
 };
 
-ServoFeedback servoFeedback[7];
+ServoFeedback servoFeedback[8];
 // [0] BASE_SERVO_ID
 // [1] SHOULDER_DRIVING_SERVO_ID
 // [2] SHOULDER_DRIVEN_SERVO_ID
@@ -29,6 +29,7 @@ ServoFeedback servoFeedback[7];
 // [4] WRIST_SERVO_ID
 // [5] ROLL_SERVO_ID
 // [6] GRIPPER_SERVO_ID
+// [7] ELBOW_ROLL_SERVO_ID (18)
 
 
 
@@ -59,6 +60,9 @@ double calculateRadByFeedback(int inputSteps, int jointName) {
     break;
   case EOAT_JOINT:
     getRad = inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE;
+    break;
+  case ELBOW_ROLL_JOINT:
+    getRad = (inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE) - M_PI;
     break;
   }
   return getRad;
@@ -140,6 +144,8 @@ void Move_to_location()
 
   st.WritePosEx(ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
   waitMove2Goal(ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, 80);
+
+  st.WritePosEx(ELBOW_ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
 
   st.WritePosEx(ELBOW_SERVO_ID, ARM_SERVO_MIDDLE_POS+1024, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
   waitMove2Goal(ELBOW_SERVO_ID, ARM_SERVO_MIDDLE_POS+1024, 80);
@@ -285,6 +291,8 @@ void RoArmM3_moveInit() {
   waitMove2Goal(ELBOW_SERVO_ID, ARM_SERVO_MIDDLE_POS, 80);
   st.WritePosEx(WRIST_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
   st.WritePosEx(ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+  st.WritePosEx(ELBOW_ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+  ELBOW_ROLL_JOINT_RAD = 0;
 
   if(InfoPrint == 1){Serial.println("Moving GRIPPER_SERVO to middle position.");}
   st.WritePosEx(GRIPPER_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
@@ -382,6 +390,20 @@ int RoArmM3_rollJointCtrlRad(byte returnType, double radInput, u16 speedInput, u
     st.WritePosEx(ROLL_SERVO_ID, goalPos[5], speedInput, accInput);
   }
   return goalPos[5];
+}
+
+
+// CUSTOM: elbow (forearm) roll. Saves to goalPos[7]; moves the servo when returnType is 1.
+// radInput is clamped to ARM_ELBOW_ROLL_LIMIT_MIN_RAD..MAX_RAD.
+int RoArmM3_elbowRollJointCtrlRad(byte returnType, double radInput, u16 speedInput, u8 accInput) {
+  radInput = constrain(radInput, ARM_ELBOW_ROLL_LIMIT_MIN_RAD, ARM_ELBOW_ROLL_LIMIT_MAX_RAD);
+  s16 computePos = calculatePosByRad(radInput);
+  goalPos[7] = ARM_SERVO_MIDDLE_POS + computePos;
+
+  if(returnType){
+    st.WritePosEx(ELBOW_ROLL_SERVO_ID, goalPos[7], speedInput, accInput);
+  }
+  return goalPos[7];
 }
 
 
@@ -631,6 +653,7 @@ void RoArmM3_getPosByServoFeedback() {
   getFeedback(ROLL_SERVO_ID, true);
 
   getFeedback(GRIPPER_SERVO_ID, true);
+  getFeedback(ELBOW_ROLL_SERVO_ID, true);
 
   radB = calculateRadByFeedback(servoFeedback[BASE_SERVO_ID - 11].pos, BASE_JOINT);
   radS = calculateRadByFeedback(servoFeedback[SHOULDER_DRIVING_SERVO_ID - 11].pos, SHOULDER_JOINT);
@@ -638,6 +661,7 @@ void RoArmM3_getPosByServoFeedback() {
   radT = calculateRadByFeedback(servoFeedback[WRIST_SERVO_ID - 11].pos, WRIST_JOINT);
   radR = calculateRadByFeedback(servoFeedback[ROLL_SERVO_ID - 11].pos, ROLL_JOINT);
   radG = calculateRadByFeedback(servoFeedback[GRIPPER_SERVO_ID - 11].pos, EOAT_JOINT);
+  radER = calculateRadByFeedback(servoFeedback[ELBOW_ROLL_SERVO_ID - 11].pos, ELBOW_ROLL_JOINT);
 
   RoArmM3_computePosbyJointRad(radB, radS, radE, radT, radR, radG);
 }
@@ -656,6 +680,7 @@ void RoArmM3_infoFeedback() {
   jsonInfoHttp["b"] = radB;
   jsonInfoHttp["s"] = radS;
   jsonInfoHttp["e"] = radE;
+  jsonInfoHttp["er"] = radER;
   jsonInfoHttp["t"] = radT;
   jsonInfoHttp["r"] = radR;
   jsonInfoHttp["g"] = radG;
@@ -663,6 +688,7 @@ void RoArmM3_infoFeedback() {
   jsonInfoHttp["tB"] = servoFeedback[BASE_SERVO_ID - 11].load;
   jsonInfoHttp["tS"] = servoFeedback[SHOULDER_DRIVING_SERVO_ID - 11].load - servoFeedback[SHOULDER_DRIVEN_SERVO_ID - 11].load;
   jsonInfoHttp["tE"] = servoFeedback[ELBOW_SERVO_ID - 11].load;
+  jsonInfoHttp["tER"] = servoFeedback[ELBOW_ROLL_SERVO_ID - 11].load;
   jsonInfoHttp["tT"] = servoFeedback[WRIST_SERVO_ID - 11].load;
   jsonInfoHttp["tR"] = servoFeedback[ROLL_SERVO_ID - 11].load;
   jsonInfoHttp["tG"] = servoFeedback[GRIPPER_SERVO_ID - 11].load;
@@ -670,6 +696,7 @@ void RoArmM3_infoFeedback() {
   jsonInfoHttp["torswitchB"] = servoFeedback[BASE_SERVO_ID - 11].Torquestatus;
   jsonInfoHttp["torswitchS"] = servoFeedback[SHOULDER_DRIVING_SERVO_ID - 11].Torquestatus;
   jsonInfoHttp["torswitchE"] = servoFeedback[ELBOW_SERVO_ID - 11].Torquestatus;
+  jsonInfoHttp["torswitchER"] = servoFeedback[ELBOW_ROLL_SERVO_ID - 11].Torquestatus;
   jsonInfoHttp["torswitchT"] = servoFeedback[WRIST_SERVO_ID - 11].Torquestatus;
   jsonInfoHttp["torswitchR"] = servoFeedback[ROLL_SERVO_ID - 11].Torquestatus;
   jsonInfoHttp["torswitchG"] = servoFeedback[GRIPPER_SERVO_ID - 11].Torquestatus;
@@ -755,7 +782,8 @@ void RoArmM3_goalPosMove(){
   RoArmM3_rollJointCtrlRad(0, ROLL_JOINT_RAD, 0, 0);
 
   RoArmM3_handJointCtrlRad(0, EOAT_JOINT_RAD, 0, 0);
-  st.SyncWritePosEx(servoID, 7, goalPos, moveSpd, moveAcc);
+  RoArmM3_elbowRollJointCtrlRad(0, ELBOW_ROLL_JOINT_RAD, 0, 0);
+  st.SyncWritePosEx(servoID, 8, goalPos, moveSpd, moveAcc);
 }
 
 
@@ -793,6 +821,10 @@ void RoArmM3_singleJointAbsCtrl(byte jointInput, double inputRad, u16 inputSpd, 
     RoArmM3_handJointCtrlRad(1, inputRad, inputSpd, inputAcc);
     EOAT_JOINT_RAD = inputRad;
     break;
+  case ELBOW_ROLL_JOINT:
+    RoArmM3_elbowRollJointCtrlRad(1, inputRad, inputSpd, inputAcc);
+    ELBOW_ROLL_JOINT_RAD = inputRad;
+    break;
   }
   RoArmM3_computePosbyJointRad(BASE_JOINT_RAD, SHOULDER_JOINT_RAD, ELBOW_JOINT_RAD, WRIST_JOINT_RAD, ROLL_JOINT_RAD, EOAT_JOINT_RAD);
 }
@@ -822,19 +854,21 @@ void RoArmM3_singleJointAbsCtrl(byte jointInput, double inputRad, u16 inputSpd, 
 //           Y+
 //           |
 //           v
-void RoArmM3_allJointAbsCtrl(double inputBase, double inputShoulder, double inputElbow, double inputWrist, double inputRoll, double inputHand, u16 inputSpd, u8 inputAcc){
+void RoArmM3_allJointAbsCtrl(double inputBase, double inputShoulder, double inputElbow, double inputElbowRoll, double inputWrist, double inputRoll, double inputHand, u16 inputSpd, u8 inputAcc){
   RoArmM3_baseJointCtrlRad(0, inputBase, inputSpd, inputAcc);
   RoArmM3_shoulderJointCtrlRad(0, inputShoulder, inputSpd, inputAcc);
   RoArmM3_elbowJointCtrlRad(0, inputElbow, inputSpd, inputAcc);
   RoArmM3_wristJointCtrlRad(0, inputWrist, inputSpd, inputAcc);
   RoArmM3_rollJointCtrlRad(0, inputRoll, inputSpd, inputAcc);
   RoArmM3_handJointCtrlRad(0, inputHand, inputSpd, inputAcc);
-  for (int i = 0;i < 7;i++) {
+  RoArmM3_elbowRollJointCtrlRad(0, inputElbowRoll, inputSpd, inputAcc);
+  ELBOW_ROLL_JOINT_RAD = constrain(inputElbowRoll, ARM_ELBOW_ROLL_LIMIT_MIN_RAD, ARM_ELBOW_ROLL_LIMIT_MAX_RAD);
+  for (int i = 0;i < 8;i++) {
     moveSpd[i] = inputSpd;
     moveAcc[i] = inputAcc;
   }
-  st.SyncWritePosEx(servoID, 7, goalPos, moveSpd, moveAcc);
-  for (int i = 0;i < 7;i++) {
+  st.SyncWritePosEx(servoID, 8, goalPos, moveSpd, moveAcc);
+  for (int i = 0;i < 8;i++) {
     moveSpd[i] = 0;
     moveAcc[i] = 0;
   }
@@ -946,7 +980,7 @@ void Stall_detection()
   // {
   //   get_torque(i);
   // }
-  if(servoFeedback[0].current<Protective_current&&servoFeedback[1].current<Protective_current&&servoFeedback[2].current<Protective_current&&servoFeedback[3].current<Protective_current&&servoFeedback[4].current<Protective_current&&servoFeedback[5].current<Protective_current&&servoFeedback[6].current<Protective_current)
+  if(servoFeedback[0].current<Protective_current&&servoFeedback[1].current<Protective_current&&servoFeedback[2].current<Protective_current&&servoFeedback[3].current<Protective_current&&servoFeedback[4].current<Protective_current&&servoFeedback[5].current<Protective_current&&servoFeedback[6].current<Protective_current&&servoFeedback[7].current<Protective_current)
   {
     Stall_flag=false;
   }else
@@ -1080,6 +1114,10 @@ void RoArmM3_setJointPID(byte jointInput, float inputP, float inputI) {
         st.writeByte(ROLL_SERVO_ID, ST_PID_P_ADDR, inputP);
         st.writeByte(ROLL_SERVO_ID, ST_PID_I_ADDR, inputI);
         break;
+  case ELBOW_ROLL_JOINT:
+        st.writeByte(ELBOW_ROLL_SERVO_ID, ST_PID_P_ADDR, inputP);
+        st.writeByte(ELBOW_ROLL_SERVO_ID, ST_PID_I_ADDR, inputI);
+        break;
 
   case EOAT_JOINT:
         st.writeByte(GRIPPER_SERVO_ID, ST_PID_P_ADDR, inputP);
@@ -1096,6 +1134,7 @@ void RoArmM3_resetPID() {
   RoArmM3_setJointPID(ELBOW_JOINT, 16, 0);
   RoArmM3_setJointPID(WRIST_JOINT, 16, 0);
   RoArmM3_setJointPID(ROLL_JOINT, 16, 0);
+  RoArmM3_setJointPID(ELBOW_ROLL_JOINT, 16, 0);
   RoArmM3_setJointPID(EOAT_JOINT, 16, 0);
 }
 
@@ -1158,6 +1197,11 @@ void RoArmM3_singleJointAngleCtrl(byte jointInput, double inputAng, u16 inputSpd
     EOAT_JOINT_RAD = ang2deg(inputAng);
     RoArmM3_handJointCtrlRad(1, EOAT_JOINT_RAD, calculatePosByDeg(inputSpd), calculatePosByDeg(inputAcc));
     break;
+  case ELBOW_ROLL_JOINT:
+    ELBOW_ROLL_JOINT_ANG = inputAng;
+    ELBOW_ROLL_JOINT_RAD = constrain(ang2deg(inputAng), ARM_ELBOW_ROLL_LIMIT_MIN_RAD, ARM_ELBOW_ROLL_LIMIT_MAX_RAD);
+    RoArmM3_elbowRollJointCtrlRad(1, ELBOW_ROLL_JOINT_RAD, calculatePosByDeg(inputSpd), calculatePosByDeg(inputAcc));
+    break;
   }
   RoArmM3_computePosbyJointRad(BASE_JOINT_RAD, SHOULDER_JOINT_RAD, ELBOW_JOINT_RAD, WRIST_JOINT_RAD, ROLL_JOINT_RAD, EOAT_JOINT_RAD);
 }
@@ -1187,7 +1231,7 @@ void RoArmM3_singleJointAngleCtrl(byte jointInput, double inputAng, u16 inputSpd
 //           Y+
 //           |
 //           v
-void RoArmM3_allJointsAngleCtrl(double inputBase, double inputShoulder, double inputElbow, double inputWrist, double inputRoll, double inputHand, u16 inputSpd, u8 inputAcc){
+void RoArmM3_allJointsAngleCtrl(double inputBase, double inputShoulder, double inputElbow, double inputElbowRoll, double inputWrist, double inputRoll, double inputHand, u16 inputSpd, u8 inputAcc){
   BASE_JOINT_ANG = inputBase;
   BASE_JOINT_RAD = ang2deg(inputBase);
 
@@ -1196,7 +1240,9 @@ void RoArmM3_allJointsAngleCtrl(double inputBase, double inputShoulder, double i
 
   ELBOW_JOINT_ANG = inputElbow;
   ELBOW_JOINT_RAD = ang2deg(inputElbow);
-  
+
+  ELBOW_ROLL_JOINT_ANG = inputElbowRoll;
+  ELBOW_ROLL_JOINT_RAD = constrain(ang2deg(inputElbowRoll), ARM_ELBOW_ROLL_LIMIT_MIN_RAD, ARM_ELBOW_ROLL_LIMIT_MAX_RAD);
 
   WRIST_JOINT_ANG = inputWrist;
   WRIST_JOINT_RAD = ang2deg(inputWrist);
@@ -1214,13 +1260,14 @@ void RoArmM3_allJointsAngleCtrl(double inputBase, double inputShoulder, double i
   RoArmM3_wristJointCtrlRad(0, WRIST_JOINT_RAD, 0, 0);
   RoArmM3_rollJointCtrlRad(0, ROLL_JOINT_RAD, 0, 0);
   RoArmM3_handJointCtrlRad(0, EOAT_JOINT_RAD, 0, 0);
+  RoArmM3_elbowRollJointCtrlRad(0, ELBOW_ROLL_JOINT_RAD, 0, 0);
   inputSpd = abs(calculatePosByDeg(inputSpd));
   inputAcc = abs(calculatePosByDeg(inputAcc));
-  for (int i = 0;i < 7;i++) {
+  for (int i = 0;i < 8;i++) {
     moveSpd[i] = inputSpd;
     moveAcc[i] = inputAcc;
   }
-  st.SyncWritePosEx(servoID, 7, goalPos, moveSpd, moveAcc);
+  st.SyncWritePosEx(servoID, 8, goalPos, moveSpd, moveAcc);
 }
 
 
@@ -1424,7 +1471,7 @@ void constantHandle() {
   }
 
   if (const_mode == CONST_ANGLE) {
-    RoArmM3_allJointAbsCtrl(const_goal_base, const_goal_shoulder, const_goal_elbow, const_goal_wrist, const_goal_roll, const_goal_eoat, 0, 0);
+    RoArmM3_allJointAbsCtrl(const_goal_base, const_goal_shoulder, const_goal_elbow, ELBOW_ROLL_JOINT_RAD, const_goal_wrist, const_goal_roll, const_goal_eoat, 0, 0);
   } else if (const_mode == CONST_XYZT) {
 
     static double bufferLastX;

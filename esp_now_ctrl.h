@@ -147,6 +147,7 @@ void OnDataRecv(const esp_now_recv_info_t *info, const unsigned char* incomingDa
     RoArmM3_allJointAbsCtrl(espNowMegsRecv.base,
                             espNowMegsRecv.shoulder,
                             espNowMegsRecv.elbow,
+                            ELBOW_ROLL_JOINT_RAD,   // CUSTOM: not in the ESP-NOW message; hold
                             espNowMegsRecv.wrist,
                             espNowMegsRecv.roll,
                             espNowMegsRecv.hand,
