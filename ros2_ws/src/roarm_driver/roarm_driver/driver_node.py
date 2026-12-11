@@ -98,8 +98,8 @@ class RoArmDriver(Node):
         self.declare_parameter('max_joint_speed', 0.5)    # rad/s peak, for move_to with duration 0
         self.declare_parameter('min_duration', 0.4)       # s, shortest move or correction
         self.declare_parameter('settle_time', 0.3)        # s after a move before measuring the error
-        self.declare_parameter('max_corrections', 3)
-        self.declare_parameter('correction_boost', [1.0, 1.5, 2.0])  # gain on a joint's error after 0, 1, 2+ passes it did not move
+        self.declare_parameter('max_corrections', 2)
+        self.declare_parameter('correction_boost', [1.0])  # gain on a joint's error after 0, 1, 2+ passes it did not move; boosting overshot on the arm (2026-12-11)
         self.declare_parameter('init_tolerance', 0.07)    # rad; how near its power-on angle a joint must be to assume it
         self.declare_parameter('correct_tolerance', 2.5 * STEP_RAD)   # rad; smaller errors are left alone
         self.declare_parameter('max_correction', 0.15)    # rad; total correction allowed per joint
