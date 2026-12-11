@@ -275,8 +275,9 @@ u8  moveAcc[8] = {ARM_SERVO_INIT_ACC,
 			  	  ARM_SERVO_INIT_ACC};
 
 // CUSTOM: elbow (forearm) roll limits; cable wrap is the only mechanical limit.
-double ARM_ELBOW_ROLL_LIMIT_MIN_RAD    = -M_PI/2;
-double ARM_ELBOW_ROLL_LIMIT_MAX_RAD    =  M_PI/2;
+// Positive = right-hand rule about the forearm axis pointing from the elbow toward the wrist.
+double ARM_ELBOW_ROLL_LIMIT_MIN_RAD    = -M_PI;
+double ARM_ELBOW_ROLL_LIMIT_MAX_RAD    =  M_PI;
 
 
 double ARM_BASE_LIMIT_MIN_RAD     = -M_PI/2;

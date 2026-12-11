@@ -62,7 +62,7 @@ double calculateRadByFeedback(int inputSteps, int jointName) {
     getRad = inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE;
     break;
   case ELBOW_ROLL_JOINT:
-    getRad = (inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE) - M_PI;
+    getRad = -(inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE) + M_PI;  // + = RHR about elbow->wrist axis
     break;
   }
   return getRad;
@@ -398,7 +398,8 @@ int RoArmM3_rollJointCtrlRad(byte returnType, double radInput, u16 speedInput, u
 int RoArmM3_elbowRollJointCtrlRad(byte returnType, double radInput, u16 speedInput, u8 accInput) {
   radInput = constrain(radInput, ARM_ELBOW_ROLL_LIMIT_MIN_RAD, ARM_ELBOW_ROLL_LIMIT_MAX_RAD);
   s16 computePos = calculatePosByRad(radInput);
-  goalPos[7] = ARM_SERVO_MIDDLE_POS + computePos;
+  // servo steps decrease for + rotation (RHR about the elbow->wrist axis); keep inside 0..4095 at +/-pi.
+  goalPos[7] = constrain(ARM_SERVO_MIDDLE_POS - computePos, 0, ARM_SERVO_POS_RANGE - 1);
 
   if(returnType){
     st.WritePosEx(ELBOW_ROLL_SERVO_ID, goalPos[7], speedInput, accInput);
