@@ -10,6 +10,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/CalibrateJoint.srv"
   "srv/SetGains.srv"
   "srv/ServoRegister.srv"
+  "srv/MoveTo.srv"
   DEPENDENCIES std_msgs)
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

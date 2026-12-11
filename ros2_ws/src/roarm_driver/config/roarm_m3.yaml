@@ -13,4 +13,4 @@ joints:
   - {name: link3_to_link4 , fb: t,  load: tT,  cmd: wrist,    sign: 1.0,  offset: 0.0,       min: -1.57, max: 1.57}
   - {name: link4_to_link5,        fb: r,  load: tR,  cmd: roll,     sign: 1.0,  offset: 0.0,       min: -3.14, max: 3.14}
   # Gripper: firmware 3.14 = closed; URDF 0 = closed (same conversion as Waveshare's SDK).
-  - {name: link5_to_gripper_link, fb: g,  load: tG,  cmd: hand,     sign: -1.0, offset: 3.14159265, min: 0.0,   max: 1.5}
+  - {name: link5_to_gripper_link, fb: g,  load: tG,  cmd: hand,     sign: -1.0, offset: 3.14159265, min: 0.0,   max: 1.5, correct: false}

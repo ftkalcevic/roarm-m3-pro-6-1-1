@@ -26,6 +26,7 @@ def setup(context):
             'joint_map': os.path.join(drv, 'config', model + '.yaml'),
             'enable_commands': LaunchConfiguration('enable_commands'),
             'speed': LaunchConfiguration('speed'),
+            'servo_i': LaunchConfiguration('servo_i'),
         }]),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': urdf}]),
@@ -40,6 +41,8 @@ def generate_launch_description():
         DeclareLaunchArgument('port', default_value='/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_4e27631a427fef11ae151c1cedd322a4-if00-port0'),
         DeclareLaunchArgument('enable_commands', default_value='false'),
         DeclareLaunchArgument('speed', default_value='200'),
+        DeclareLaunchArgument('servo_i', default_value='0',
+                              description='servo I gain set on shoulder/elbow at start; -1 keeps the firmware gains (I=4)'),
         DeclareLaunchArgument('foxglove', default_value='true'),
         OpaqueFunction(function=setup),
     ])

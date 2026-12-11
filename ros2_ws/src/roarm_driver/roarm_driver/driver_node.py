@@ -12,7 +12,16 @@ Services (only when enable_commands is true):
   /roarm/calibrate       roarm_msgs/CalibrateJoint  (store a limp joint's current position as `angle` (default 0); firmware T:213)
   /roarm/set_gains       roarm_msgs/SetGains        (servo P/I gains for a joint, until reboot; firmware T:108)
   /roarm/servo_register  roarm_msgs/ServoRegister   (read/write gain and dead-band registers; firmware T:214)
+  /roarm/move_to         roarm_msgs/MoveTo          (smooth coordinated move: streamed minimum-jerk path, then
+                                                     up to max_corrections short moves to take out sag)
   Joint commands are refused while any joint is limp.
+Also publishes (with enable_commands):
+  /roarm/move_state      std_msgs/String            (JSON: state moving/correcting/done/stopped, joint errors)
+
+Servo integral gain: with enable_commands the driver sets the servo I gain of the servo_i_joints to servo_i
+(default 0) at start and after every ESP32 reboot. The servos' own integral term removes sag but makes the
+joint hop for seconds after every move; move_to corrects sag itself instead. servo_i:=-1 leaves the
+firmware's boot gains (I=4 on shoulder and elbow) alone.
 
 The joint list comes from a YAML file (the joint_map parameter), so joints can be added without code changes.
 
@@ -33,7 +42,14 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
 from roarm_msgs.msg import JointRow, JointTable
-from roarm_msgs.srv import CalibrateJoint, ServoRegister, SetGains, SetTorque
+from roarm_msgs.srv import CalibrateJoint, MoveTo, ServoRegister, SetGains, SetTorque
+
+STEP_RAD = 2 * math.pi / 4096     # one servo step
+
+
+def minjerk(s):
+    """Minimum-jerk position profile, 0..1 for s in 0..1: zero speed and acceleration at both ends."""
+    return s * s * s * (10 - 15 * s + 6 * s * s)
 
 
 class Joint:
@@ -49,6 +65,7 @@ class Joint:
         self.servos = [int(i) for i in d.get('servos', [])]
         self.fw_joint = d.get('fw_joint')
         self.calib_pose = d.get('calib_pose', '')
+        self.correct = bool(d.get('correct', True))   # move_to corrects sag on this joint (not the gripper)
         if self.sign == 0.0:
             raise ValueError(f'joint {self.name}: sign must be non-zero')
 
@@ -71,6 +88,19 @@ class RoArmDriver(Node):
         self.declare_parameter('max_command_rate', 10.0)  # Hz; extra commands are dropped
         self.declare_parameter('poll_after', 2.0)     # s without feedback before polling with {"T":105}
         self.declare_parameter('table_rate', 10.0)    # Hz for /roarm/joint_table; 0 disables it
+        # move_to
+        self.declare_parameter('stream_rate', 40.0)       # Hz; the firmware takes up to ~60 commands/s
+        self.declare_parameter('stream_speed', 600)       # servo speed limit while streaming, steps/s (above the plan)
+        self.declare_parameter('stream_acc', 50)          # servo acceleration while streaming, 1-254
+        self.declare_parameter('max_joint_speed', 0.5)    # rad/s peak, for move_to with duration 0
+        self.declare_parameter('min_duration', 0.4)       # s, shortest move or correction
+        self.declare_parameter('settle_time', 0.3)        # s after a move before measuring the error
+        self.declare_parameter('max_corrections', 2)
+        self.declare_parameter('correct_tolerance', 2.5 * STEP_RAD)   # rad; smaller errors are left alone
+        self.declare_parameter('max_correction', 0.15)    # rad; total correction allowed per joint
+        self.declare_parameter('servo_i', 0)              # servo I gain for servo_i_joints; -1 = leave alone
+        self.declare_parameter('servo_p', 16)
+        self.declare_parameter('servo_i_joints', ['shoulder_rotate', 'elbow_rotate'])
 
         path = self.get_parameter('joint_map').value
         if not path:
@@ -85,6 +115,7 @@ class RoArmDriver(Node):
             raise RuntimeError('speed must be > 0 and acc 1-254 (0 means full speed on this firmware)')
         self.min_cmd_period = 1.0 / float(self.get_parameter('max_command_rate').value)
         self.poll_after = float(self.get_parameter('poll_after').value)
+        self.add_on_set_parameters_callback(self.on_set_params)
 
         self.js_pub = self.create_publisher(JointState, 'joint_states', 10)
         self.raw_pub = self.create_publisher(String, 'roarm/feedback_raw', 10)
@@ -100,6 +131,8 @@ class RoArmDriver(Node):
             self.create_service(CalibrateJoint, 'roarm/calibrate', self.on_calibrate)
             self.create_service(SetGains, 'roarm/set_gains', self.on_set_gains)
             self.create_service(ServoRegister, 'roarm/servo_register', self.on_servo_register)
+            self.create_service(MoveTo, 'roarm/move_to', self.on_move_to)
+            self.move_pub = self.create_publisher(String, 'roarm/move_state', 10)
             no_cmd = [j.name for j in self.joints if not j.cmd]
             if no_cmd:
                 self.get_logger().warn(f'these joints have no command key and cannot be moved: {no_cmd}')
@@ -117,6 +150,26 @@ class RoArmDriver(Node):
         self.last_fb_time = 0.0
         self.last_cmd_time = 0.0
         self.write_lock = threading.Lock()
+        self.move_gen = 0          # bumped to stop a move in progress
+        self.move_thread = None
+        gp = self.get_parameter
+        self.stream_rate = float(gp('stream_rate').value)
+        self.stream_speed = int(gp('stream_speed').value)
+        self.stream_acc = int(gp('stream_acc').value)
+        self.max_joint_speed = float(gp('max_joint_speed').value)
+        self.min_duration = float(gp('min_duration').value)
+        self.settle_time = float(gp('settle_time').value)
+        self.max_corrections = int(gp('max_corrections').value)
+        self.correct_tol = float(gp('correct_tolerance').value)
+        self.max_correction = float(gp('max_correction').value)
+        self.servo_i = int(gp('servo_i').value)
+        self.servo_p = int(gp('servo_p').value)
+        self.servo_i_joints = list(gp('servo_i_joints').value)
+        if not 0 < self.stream_rate <= 50 or self.stream_speed <= 0 or not 1 <= self.stream_acc <= 254:
+            raise RuntimeError('need 0 < stream_rate <= 50, stream_speed > 0, stream_acc 1-254')
+        if self.servo_i > 32 or not 1 <= self.servo_p <= 64:
+            raise RuntimeError('servo_i must be -1..32 and servo_p 1-64')
+        self.gains_pending = self.enable_commands and self.servo_i >= 0
 
         port = self.get_parameter('port').value
         self.ser = serial.Serial()
@@ -157,6 +210,8 @@ class RoArmDriver(Node):
                         self.get_logger().warn('ESP32 rebooted; forgetting held targets and limp joints')
                     self.targets = {}
                     self.limp = set()
+                    self.stop_move('ESP32 rebooted')
+                    self.gains_pending = self.enable_commands and self.servo_i >= 0
                 continue
             try:
                 d = json.loads(line)
@@ -177,6 +232,20 @@ class RoArmDriver(Node):
         # Stock firmware only answers requests; the modified one streams on its own.
         if time.monotonic() - self.last_fb_time > self.poll_after:
             self.write({'T': 105})
+        elif self.gains_pending:
+            self.apply_servo_gains()
+
+    def apply_servo_gains(self):
+        self.gains_pending = False
+        for n in self.servo_i_joints:
+            j = self.by_name.get(n)
+            if j is None or j.fw_joint is None:
+                self.get_logger().warn(f'servo_i_joints: {n} unknown or has no fw_joint')
+                continue
+            self.write({'T': 108, 'joint': int(j.fw_joint), 'p': self.servo_p, 'i': self.servo_i})
+            time.sleep(0.02)
+        self.get_logger().info(f'servo gains P={self.servo_p} I={self.servo_i} on {self.servo_i_joints} '
+                               '(move_to corrects sag; servo_i:=-1 keeps the firmware gains)')
 
     # ---- feedback ----
     def on_feedback(self, d, line):
@@ -210,17 +279,45 @@ class RoArmDriver(Node):
         self.table_pub.publish(table)
 
     # ---- commands ----
+    def on_set_params(self, params):
+        """speed, acc and max_command_rate can be changed while running (same checks as at start)."""
+        from rcl_interfaces.msg import SetParametersResult
+        new = {p.name: p.value for p in params}
+        speed = int(new.get('speed', self.speed))
+        acc = int(new.get('acc', self.acc))
+        rate = float(new.get('max_command_rate', 1.0 / self.min_cmd_period))
+        if speed <= 0 or not 1 <= acc <= 254 or not 0 < rate <= 50:
+            return SetParametersResult(successful=False,
+                                       reason='need speed > 0, acc 1-254, 0 < max_command_rate <= 50')
+        if any(k in new for k in ('speed', 'acc', 'max_command_rate')):
+            self.speed, self.acc, self.min_cmd_period = speed, acc, 1.0 / rate
+            self.get_logger().info(f'speed {speed}, acc {acc}, max_command_rate {rate:g} Hz')
+        return SetParametersResult(successful=True)
+
     def on_command(self, msg):
         now = time.monotonic()
         if now - self.last_cmd_time < self.min_cmd_period:
             return
+        self.stop_move('joint_command received')
+        cmd = self.build_command(dict(zip(msg.name, msg.position)))
+        if cmd is None:
+            return
+        cmd['spd'] = self.speed
+        cmd['acc'] = self.acc
+        self.last_cmd_time = now
+        self.get_logger().debug(f'send {cmd}')
+        self.write(cmd)
+
+    def build_command(self, targets, quiet=False):
+        """T:102 for URDF-convention targets by joint name; other joints hold their last commanded target.
+        Updates self.targets. Returns None (and logs why) if it is not safe to command now."""
+        now = time.monotonic()
         if not self.last_fw or now - self.last_fb_time > 1.0:
             self.get_logger().warn('no recent feedback; ignoring command')
-            return
+            return None
         if self.limp:
             self.get_logger().warn(f'joints are limp {sorted(self.limp)}; turn torque on before commanding')
-            return
-        targets = dict(zip(msg.name, msg.position))
+            return None
         unknown = [n for n in targets if n not in self.by_name]
         if unknown:
             self.get_logger().warn(f'ignoring unknown joints {unknown}')
@@ -233,7 +330,7 @@ class RoArmDriver(Node):
             if j.name in targets:
                 urdf = targets[j.name]
                 clamped = min(max(urdf, j.min), j.max)
-                if clamped != urdf:
+                if clamped != urdf and not quiet:
                     self.get_logger().warn(f'{j.name}: {urdf:.3f} clamped to {clamped:.3f}')
                 fw = j.to_firmware(clamped)
             elif j.cmd in self.targets:
@@ -242,19 +339,146 @@ class RoArmDriver(Node):
                 fw = float(self.last_fw[j.fb])  # first command: start from where it is
             else:
                 self.get_logger().error(f'no feedback for {j.name}; refusing command')
-                return
+                return None
             cmd[j.cmd] = round(fw, 4)
         for j in self.joints:
             if j.cmd and j.cmd in cmd:
                 self.targets[j.cmd] = cmd[j.cmd]
-        cmd['spd'] = self.speed
-        cmd['acc'] = self.acc
-        self.last_cmd_time = now
-        self.get_logger().info(f'send {cmd}')
-        self.write(cmd)
+        return cmd
+
+    # ---- move_to: streamed minimum-jerk moves with sag correction ----
+    def commanded(self, j):
+        """Joint's last commanded position (URDF), or its measured one if it has none."""
+        if j.cmd in self.targets:
+            return j.to_urdf(self.targets[j.cmd])
+        return j.to_urdf(float(self.last_fw[j.fb]))
+
+    def measured(self, j):
+        return j.to_urdf(float(self.last_fw[j.fb]))
+
+    def plan_duration(self, dists, asked=0.0):
+        """Duration so no joint's minimum-jerk peak speed (1.875 d/T) exceeds max_joint_speed or what the
+        servo speed limit allows."""
+        vmax = min(self.max_joint_speed, 0.85 * self.stream_speed * STEP_RAD)
+        need = max([1.875 * abs(d) / vmax for d in dists] + [self.min_duration])
+        return max(asked, need)
+
+    def publish_move(self, **kw):
+        self.move_pub.publish(String(data=json.dumps(kw, separators=(',', ':'))))
+
+    def stop_move(self, why):
+        if self.move_thread is not None and self.move_thread.is_alive():
+            self.move_gen += 1
+            self.get_logger().warn(f'move stopped: {why}')
+            if self.enable_commands:
+                self.publish_move(state='stopped', reason=why)
+
+    def on_move_to(self, req, resp):
+        resp.success = False
+        if len(req.joints) != len(req.positions) or not req.joints:
+            resp.message = 'joints and positions must be non-empty and the same length'
+            return resp
+        bad = [n for n in req.joints if n not in self.by_name or not self.by_name[n].cmd]
+        if bad:
+            resp.message = f'unknown joints or joints without a command key: {bad}'
+            return resp
+        if not self.last_fw or time.monotonic() - self.last_fb_time > 1.0:
+            resp.message = 'no recent feedback'
+            return resp
+        if self.limp:
+            resp.message = f'joints are limp {sorted(self.limp)}; turn torque on first'
+            return resp
+        if not 0 <= req.duration <= 60:
+            resp.message = 'duration must be 0-60 s'
+            return resp
+        self.stop_move('new move_to')
+        goals = {}
+        for n, x in zip(req.joints, req.positions):
+            j = self.by_name[n]
+            goals[n] = min(max(float(x), j.min), j.max)
+            if goals[n] != x:
+                self.get_logger().warn(f'{n}: {x:.3f} clamped to {goals[n]:.3f}')
+        start = {n: self.commanded(self.by_name[n]) for n in goals}
+        T = self.plan_duration([goals[n] - start[n] for n in goals], req.duration)
+        self.move_gen += 1
+        gen = self.move_gen
+        self.move_thread = threading.Thread(target=self.run_move, args=(gen, start, goals, T), daemon=True)
+        self.move_thread.start()
+        resp.success = True
+        resp.duration = T
+        resp.message = f'moving {list(goals)} over {T:.2f} s'
+        return resp
+
+    def stream(self, gen, a, b, T, state):
+        """Stream a minimum-jerk path from a to b (URDF, by joint name) over T s. False if stopped."""
+        period = 1.0 / self.stream_rate
+        t0 = time.monotonic()
+        k = 0
+        self.publish_move(state=state, duration=round(T, 3), goal={n: round(v, 4) for n, v in b.items()})
+        while True:
+            if gen != self.move_gen:
+                return False
+            if time.monotonic() - self.last_fb_time > 0.5:
+                self.get_logger().error('feedback stopped during a move; stopping')
+                self.publish_move(state='stopped', reason='feedback stopped')
+                return False
+            s = min(1.0, k * period / T)
+            cmd = self.build_command({n: a[n] + (b[n] - a[n]) * minjerk(s) for n in b}, quiet=True)
+            if cmd is None:
+                self.publish_move(state='stopped', reason='command refused (see log)')
+                return False
+            cmd['spd'] = self.stream_speed
+            cmd['acc'] = self.stream_acc
+            self.write(cmd)
+            if s >= 1.0:
+                return True
+            k += 1
+            delay = t0 + k * period - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+
+    def wait(self, gen, secs):
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            if gen != self.move_gen:
+                return False
+            time.sleep(0.01)
+        return True
+
+    def run_move(self, gen, start, goals, T):
+        t_begin = time.monotonic()
+        if not self.stream(gen, start, goals, T, 'moving'):
+            return
+        cmd = dict(goals)        # what we are commanding now (goal + corrections)
+        corrections = 0
+        while True:
+            if not self.wait(gen, self.settle_time):
+                return
+            err = {n: goals[n] - self.measured(self.by_name[n]) for n in goals}
+            todo = {n: e for n, e in err.items() if self.by_name[n].correct and abs(e) > self.correct_tol}
+            if not todo or corrections >= self.max_corrections:
+                break
+            corrections += 1
+            new = dict(cmd)
+            for n, e in todo.items():
+                j = self.by_name[n]
+                x = cmd[n] + e
+                x = min(max(x, goals[n] - self.max_correction), goals[n] + self.max_correction)
+                new[n] = min(max(x, j.min), j.max)
+            Tc = self.plan_duration([new[n] - cmd[n] for n in new])
+            if not self.stream(gen, cmd, new, Tc, f'correcting {corrections}'):
+                return
+            cmd = new
+        errs = {n: round(e, 4) for n, e in err.items()}
+        worst = max(abs(e) for e in err.values())
+        self.publish_move(state='done', seconds=round(time.monotonic() - t_begin, 2), corrections=corrections,
+                          error=errs, error_deg_max=round(math.degrees(worst), 2))
+        self.get_logger().info(f'move done in {time.monotonic() - t_begin:.2f} s, {corrections} corrections, '
+                               f'errors {errs}')
 
     # ---- torque / calibration ----
     def on_set_torque(self, req, resp):
+        self.stop_move('set_torque')
         unknown = [n for n in req.joints if n not in self.by_name]
         no_ids = [n for n in req.joints if n in self.by_name and not self.by_name[n].servos]
         if unknown or no_ids or not req.joints:
@@ -279,6 +503,7 @@ class RoArmDriver(Node):
         return resp
 
     def on_calibrate(self, req, resp):
+        self.stop_move('calibrate')
         j = self.by_name.get(req.joint)
         if j is None or not j.servos:
             resp.success = False

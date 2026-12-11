@@ -93,14 +93,36 @@ Topics: `/joint_states`, `/roarm/joint_table` (one row per joint, for a Table pa
 `/roarm/joint_table.joints`), `/roarm/feedback_raw`, and `/roarm/joint_command` (input:
 `sensor_msgs/JointState`, absolute targets by joint name; joints not named hold).
 
-Services (with `enable_commands:=true`): `/roarm/set_torque`, `/roarm/calibrate`
+Services (with `enable_commands:=true`): `/roarm/move_to`, `/roarm/set_torque`, `/roarm/calibrate`
 (optional `angle`, `degrees`), `/roarm/set_gains` (until reboot), `/roarm/servo_register`.
 Joint commands are refused while any joint is limp.
+
+### Smooth moves: `/roarm/move_to`
+
+```bash
+ros2 service call /roarm/move_to roarm_msgs/srv/MoveTo \
+  "{joints: [shoulder_rotate, elbow_rotate], positions: [0.25, 1.22], duration: 2.0}"
+ros2 topic echo /roarm/move_state     # moving / correcting N / done (with errors) / stopped
+```
+
+The driver plans a minimum-jerk path (all joints start and finish together, zero speed and
+acceleration at both ends) and streams it to the arm at 40 Hz. When the move ends it measures
+each joint's error and makes up to two short correction moves for gravity sag (not on the
+gripper). `duration: 0` picks a duration from `max_joint_speed` (0.5 rad/s peak). A new
+`move_to`, a `/roarm/joint_command`, `set_torque` or `calibrate` stops a move in progress; the
+arm stops at the last streamed point.
+
+With commands enabled the driver sets the servo **I gain to 0** on the shoulder and elbow at start
+and after every ESP32 reboot (launch argument `servo_i`, default 0; `servo_i:=-1` keeps the
+firmware's I=4). The servos' integral term removes sag but makes the joints hop for 2-3 s after
+every move; `move_to` corrects the sag itself. A consequence: plain `/roarm/joint_command` moves
+now end up to about 4 deg short against gravity.
 
 The joint map (`roarm_driver/config/roarm_m3_custom.yaml`) holds names, feedback/command keys,
 sign/offset, limits, servo IDs and calibration poses. Add a joint there, not in code.
 
 Tools in `roarm_driver/tools/`: `gain_sweep.py`, `step_test.py`, `hold_watch.py` (gain tuning),
+`smooth_test.py` (step vs streamed moves, with lag analysis and plots),
 `push_urdf.py` (update the running model without a restart).
 
 ### URDF

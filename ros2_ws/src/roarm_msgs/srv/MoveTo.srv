@@ -1,0 +1,12 @@
+# Move joints to targets along a smooth, coordinated path: a minimum-jerk trajectory that the
+# driver streams to the arm, all joints starting and finishing together, followed by up to
+# max_corrections short correction moves that take out gravity sag.
+# Returns at once; progress and the result appear on /roarm/move_state.
+# A new move_to, a /roarm/joint_command or a torque/calibrate call stops a move in progress.
+string[] joints
+float64[] positions   # radians, URDF convention
+float64 duration      # seconds; 0 = choose from the driver's max_joint_speed
+---
+bool success
+string message
+float64 duration      # the planned duration of the main move, s

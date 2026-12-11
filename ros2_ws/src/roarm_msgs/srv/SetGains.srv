@@ -1,8 +1,9 @@
-# Set a joint's servo position-loop gains (all of its servos). Temporary: the firmware
-# resets every joint to P=16, I=0 at boot. Firmware T:108.
+# Set a joint's servo position-loop gains (all of its servos). Until the next reboot: the firmware
+# boots with P=16 on every joint and I=4 on shoulder and elbow (I=0 on the rest), and the driver
+# then sets its servo_i (default 0) on servo_i_joints. Firmware T:108.
 string joint
 uint8 p      # proportional gain (firmware default 16)
-uint8 i      # integral gain (firmware default 0); removes steady sag but can oscillate
+uint8 i      # integral gain; removes steady sag, but makes the joint hop across gear backlash
 ---
 bool success
 string message
