@@ -201,6 +201,12 @@
 // {"T":212,"id":12}
 #define CMD_SERVO_CALIBRATE 212
 
+// CUSTOM: calibrate a JOINT so that its current position reads as "rad" (firmware joint angle).
+// Works for the shoulder's two mirrored servos. Each servo's offset is stored in the servo;
+// torque is left OFF. Replies {"T":213,"joint":N,"rad":r,"ok":[..],"pos":[..],"goal":[..]}.
+// {"T":213,"joint":2,"rad":0}
+#define CMD_JOINT_CALIBRATE_AT 213
+
 
 
 // === === === mission & steps edit. === === ===

@@ -454,6 +454,69 @@ int RoArmM3_handJointCtrlRad(byte returnType, double radInput, u16 speedInput, u
 }
 
 
+// CUSTOM: calibrate a servo so its present position reads "desired" steps.
+// Offset register (addr 31) is sign-magnitude, bit 11 = sign, range +/-2047.
+static int ofsDecode(int raw){ return (raw & 0x800) ? -(raw & 0x7FF) : (raw & 0x7FF); }
+static u16 ofsEncode(int ofs){ return ofs < 0 ? (u16)((-ofs) | 0x800) : (u16)ofs; }
+static bool writeServoOfs(byte id, int ofs){
+  if(ofs > 2047 || ofs < -2047){return false;}
+  st.unLockEprom(id);
+  st.writeWord(id, SMS_STS_OFS_L, ofsEncode(ofs));
+  st.LockEprom(id);
+  delay(20);
+  return true;
+}
+bool calibrateServoTo(byte id, int desired){
+  if(desired < 0 || desired > 4095){return false;}
+  st.CalibrationOfs(id);          // present position becomes 2048
+  delay(30);
+  st.EnableTorque(id, 0);
+  delay(10);
+  int p0 = st.ReadPos(id);
+  int raw = st.readWord(id, SMS_STS_OFS_L);
+  if(p0 < 0 || raw < 0){return false;}
+  if(abs(p0 - desired) <= 1){return true;}
+  int ofs0 = ofsDecode(raw);
+  int d = p0 - desired;
+  int cand[2] = {ofs0 + d, ofs0 - d};   // offset sign convention checked by reading back
+  for(int k = 0; k < 2; k++){
+    if(!writeServoOfs(id, cand[k])){continue;}
+    int p = st.ReadPos(id);
+    if(p >= 0 && abs(p - desired) <= 2){st.EnableTorque(id, 0); return true;}
+  }
+  writeServoOfs(id, ofs0);        // put the plain calibration back
+  st.EnableTorque(id, 0);
+  return false;
+}
+
+// CUSTOM: calibrate a joint so its current position reads inputRad (firmware joint angle).
+// Uses the joint ctrl functions in compute-only mode to get each servo's step target.
+void RoArmM3_calibrateJointAt(byte jointInput, double inputRad){
+  byte ids[2]; int goal[2]; int n = 0;
+  switch(jointInput){
+  case BASE_JOINT:     ids[0] = BASE_SERVO_ID;     goal[0] = RoArmM3_baseJointCtrlRad(0, inputRad, 0, 0); n = 1; break;
+  case SHOULDER_JOINT: ids[0] = SHOULDER_DRIVING_SERVO_ID; goal[0] = RoArmM3_shoulderJointCtrlRad(SHOULDER_DRIVING_SERVO_ID, inputRad, 0, 0);
+                       ids[1] = SHOULDER_DRIVEN_SERVO_ID;  goal[1] = RoArmM3_shoulderJointCtrlRad(SHOULDER_DRIVEN_SERVO_ID, inputRad, 0, 0); n = 2; break;
+  case ELBOW_JOINT:    ids[0] = ELBOW_SERVO_ID;    goal[0] = RoArmM3_elbowJointCtrlRad(0, inputRad, 0, 0); n = 1; break;
+  case WRIST_JOINT:    ids[0] = WRIST_SERVO_ID;    goal[0] = RoArmM3_wristJointCtrlRad(0, inputRad, 0, 0); n = 1; break;
+  case ROLL_JOINT:     ids[0] = ROLL_SERVO_ID;     goal[0] = RoArmM3_rollJointCtrlRad(0, inputRad, 0, 0); n = 1; break;
+  case EOAT_JOINT:     ids[0] = GRIPPER_SERVO_ID;  goal[0] = RoArmM3_handJointCtrlRad(0, inputRad, 0, 0); n = 1; break;
+  case ELBOW_ROLL_JOINT: ids[0] = ELBOW_ROLL_SERVO_ID; goal[0] = RoArmM3_elbowRollJointCtrlRad(0, inputRad, 0, 0); n = 1; break;
+  }
+  String r = "{\"T\":213,\"joint\":" + String(jointInput) + ",\"rad\":" + String(inputRad, 4) + ",\"ok\":[";
+  String pos = "", gl = "";
+  for(int i = 0; i < n; i++){
+    bool ok = calibrateServoTo(ids[i], goal[i]);
+    int p = st.ReadPos(ids[i]);
+    r += String(ok ? "true" : "false") + (i < n - 1 ? "," : "");
+    pos += String(p) + (i < n - 1 ? "," : "");
+    gl += String(goal[i]) + (i < n - 1 ? "," : "");
+  }
+  r += "],\"pos\":[" + pos + "],\"goal\":[" + gl + "]}";
+  Serial.println(r);
+}
+
+
 // use this function to ctrl the max torque of base joint.
 void RoArmM3_baseTorqueCtrl(int inputTorque) {
   st.unLockEprom(BASE_SERVO_ID);
