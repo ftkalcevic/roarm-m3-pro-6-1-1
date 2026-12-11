@@ -100,11 +100,11 @@ class RoArmDriver(Node):
         self.declare_parameter('settle_time', 0.3)        # s after a move before measuring the error
         self.declare_parameter('max_corrections', 2)
         self.declare_parameter('correction_boost', [1.0])  # gain on a joint's error after 0, 1, 2+ passes it did not move; boosting overshot on the arm (2026-12-11)
-        self.declare_parameter('track_gain', 0.0)         # 1/s; in-motion sag correction (0 = off). Settable while running.
+        self.declare_parameter('track_gain', 6.0)         # 1/s; in-motion sag correction (0 = off). Settable while running. 6 tested 2026-12-11
         self.declare_parameter('track_delay', 0.05)       # s; compare the arm with the plan this long ago (feedback delay)
         self.declare_parameter('track_fade_speed', 0.05)  # rad/s; tracking fades out below this planned joint speed
         self.declare_parameter('init_tolerance', 0.07)    # rad; how near its power-on angle a joint must be to assume it
-        self.declare_parameter('correct_tolerance', 2.5 * STEP_RAD)   # rad; smaller errors are left alone
+        self.declare_parameter('correct_tolerance', 4 * STEP_RAD)     # rad (0.35 deg, about the friction band at P=32); smaller errors are left alone
         self.declare_parameter('max_correction', 0.15)    # rad; total correction allowed per joint
         self.declare_parameter('servo_i', 0)              # servo I gain for servo_i_joints; -1 = leave alone
         self.declare_parameter('servo_p', 32)             # firmware boots at 16; 32 halves sag and the friction band (tested 2026-12-11)
