@@ -66,6 +66,9 @@ class Joint:
         self.fw_joint = d.get('fw_joint')
         self.calib_pose = d.get('calib_pose', '')
         self.correct = bool(d.get('correct', True))   # move_to corrects sag on this joint (not the gripper)
+        # Firmware angle the servo is sent to at power-on. Until the driver has commanded a joint, it assumes
+        # the servo is still aiming there (if the joint is near it), rather than at its sagged measured position.
+        self.init = d.get('init')
         if self.sign == 0.0:
             raise ValueError(f'joint {self.name}: sign must be non-zero')
 
@@ -95,7 +98,9 @@ class RoArmDriver(Node):
         self.declare_parameter('max_joint_speed', 0.5)    # rad/s peak, for move_to with duration 0
         self.declare_parameter('min_duration', 0.4)       # s, shortest move or correction
         self.declare_parameter('settle_time', 0.3)        # s after a move before measuring the error
-        self.declare_parameter('max_corrections', 2)
+        self.declare_parameter('max_corrections', 3)
+        self.declare_parameter('correction_boost', [1.0, 1.5, 2.0])  # gain on a joint's error after 0, 1, 2+ passes it did not move
+        self.declare_parameter('init_tolerance', 0.07)    # rad; how near its power-on angle a joint must be to assume it
         self.declare_parameter('correct_tolerance', 2.5 * STEP_RAD)   # rad; smaller errors are left alone
         self.declare_parameter('max_correction', 0.15)    # rad; total correction allowed per joint
         self.declare_parameter('servo_i', 0)              # servo I gain for servo_i_joints; -1 = leave alone
@@ -162,6 +167,8 @@ class RoArmDriver(Node):
         self.max_corrections = int(gp('max_corrections').value)
         self.correct_tol = float(gp('correct_tolerance').value)
         self.max_correction = float(gp('max_correction').value)
+        self.boost = [float(x) for x in gp('correction_boost').value] or [1.0]
+        self.init_tol = float(gp('init_tolerance').value)
         self.servo_i = int(gp('servo_i').value)
         self.servo_p = int(gp('servo_p').value)
         self.servo_i_joints = list(gp('servo_i_joints').value)
@@ -336,7 +343,7 @@ class RoArmDriver(Node):
             elif j.cmd in self.targets:
                 fw = self.targets[j.cmd]        # hold at the last commanded target
             elif j.fb in self.last_fw:
-                fw = float(self.last_fw[j.fb])  # first command: start from where it is
+                fw = self.assumed_goal(j)       # first command: where the servo is probably aiming
             else:
                 self.get_logger().error(f'no feedback for {j.name}; refusing command')
                 return None
@@ -346,12 +353,21 @@ class RoArmDriver(Node):
                 self.targets[j.cmd] = cmd[j.cmd]
         return cmd
 
+    def assumed_goal(self, j):
+        """Firmware angle a joint's servo is probably aiming at when the driver has not commanded it: its
+        power-on angle if it is near it (a sagged joint sits a little off its goal, and commanding the measured
+        position would add the sag again), else where it is."""
+        fw = float(self.last_fw[j.fb])
+        if j.init is not None and abs(fw - float(j.init)) <= self.init_tol:
+            return float(j.init)
+        return fw
+
     # ---- move_to: streamed minimum-jerk moves with sag correction ----
     def commanded(self, j):
-        """Joint's last commanded position (URDF), or its measured one if it has none."""
+        """Joint's last commanded position (URDF), or where its servo is probably aiming."""
         if j.cmd in self.targets:
             return j.to_urdf(self.targets[j.cmd])
-        return j.to_urdf(float(self.last_fw[j.fb]))
+        return j.to_urdf(self.assumed_goal(j))
 
     def measured(self, j):
         return j.to_urdf(float(self.last_fw[j.fb]))
@@ -451,18 +467,25 @@ class RoArmDriver(Node):
             return
         cmd = dict(goals)        # what we are commanding now (goal + corrections)
         corrections = 0
+        stuck = {n: 0 for n in goals}   # passes in a row a joint did not move after a correction
+        before = {}
         while True:
             if not self.wait(gen, self.settle_time):
                 return
-            err = {n: goals[n] - self.measured(self.by_name[n]) for n in goals}
+            now = {n: self.measured(self.by_name[n]) for n in goals}
+            for n in before:
+                stuck[n] = stuck[n] + 1 if abs(now[n] - before[n]) < 1.5 * STEP_RAD else 0
+            err = {n: goals[n] - now[n] for n in goals}
             todo = {n: e for n, e in err.items() if self.by_name[n].correct and abs(e) > self.correct_tol}
             if not todo or corrections >= self.max_corrections:
                 break
             corrections += 1
             new = dict(cmd)
+            before = {n: now[n] for n in todo}
             for n, e in todo.items():
                 j = self.by_name[n]
-                x = cmd[n] + e
+                # A joint that did not move last time is held by static friction: push harder.
+                x = cmd[n] + e * self.boost[min(stuck[n], len(self.boost) - 1)]
                 x = min(max(x, goals[n] - self.max_correction), goals[n] + self.max_correction)
                 new[n] = min(max(x, j.min), j.max)
             Tc = self.plan_duration([new[n] - cmd[n] for n in new])
@@ -492,8 +515,11 @@ class RoArmDriver(Node):
                 time.sleep(0.02)
             if req.enable:
                 self.limp.discard(n)
-                if j.cmd:
-                    self.targets.pop(j.cmd, None)   # next command starts from where it now is
+                if j.cmd and j.fb in self.last_fw:
+                    # T:211 makes the servo hold where it is: that is now its goal
+                    self.targets[j.cmd] = round(float(self.last_fw[j.fb]), 4)
+                elif j.cmd:
+                    self.targets.pop(j.cmd, None)
             else:
                 self.limp.add(n)
         state = 'holding' if req.enable else 'LIMP (support it)'

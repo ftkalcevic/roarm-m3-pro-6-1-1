@@ -7,10 +7,10 @@
 #   sign, offset: urdf = sign * firmware + offset   (and the inverse for commands)
 #   min, max: URDF-angle limits; commands are clamped to these
 joints:
-  - {name: base_link_to_link1,    fb: b,  load: tB,  cmd: base,     sign: 1.0,  offset: 0.0,       min: -3.14, max: 3.14}
-  - {name: link1_to_link2,        fb: s,  load: tS,  cmd: shoulder, sign: 1.0,  offset: 0.0,       min: -1.57, max: 1.57}
-  - {name: link2_to_link3,        fb: e,  load: tE,  cmd: elbow,    sign: 1.0,  offset: 0.0,       min: 0.0,   max: 3.14}
-  - {name: link3_to_link4 , fb: t,  load: tT,  cmd: wrist,    sign: 1.0,  offset: 0.0,       min: -1.57, max: 1.57}
-  - {name: link4_to_link5,        fb: r,  load: tR,  cmd: roll,     sign: 1.0,  offset: 0.0,       min: -3.14, max: 3.14}
+  - {name: base_link_to_link1,    fb: b,  load: tB,  cmd: base,     sign: 1.0,  offset: 0.0,       min: -3.14, max: 3.14, init: 0.0}
+  - {name: link1_to_link2,        fb: s,  load: tS,  cmd: shoulder, sign: 1.0,  offset: 0.0,       min: -1.57, max: 1.57, init: 0.0}
+  - {name: link2_to_link3,        fb: e,  load: tE,  cmd: elbow,    sign: 1.0,  offset: 0.0,       min: 0.0,   max: 3.14, init: 1.5708}
+  - {name: link3_to_link4 , fb: t,  load: tT,  cmd: wrist,    sign: 1.0,  offset: 0.0,       min: -1.57, max: 1.57, init: 0.0}
+  - {name: link4_to_link5,        fb: r,  load: tR,  cmd: roll,     sign: 1.0,  offset: 0.0,       min: -3.14, max: 3.14, init: 0.0}
   # Gripper: firmware 3.14 = closed; URDF 0 = closed (same conversion as Waveshare's SDK).
-  - {name: link5_to_gripper_link, fb: g,  load: tG,  cmd: hand,     sign: -1.0, offset: 3.14159265, min: 0.0,   max: 1.5, correct: false}
+  - {name: link5_to_gripper_link, fb: g,  load: tG,  cmd: hand,     sign: -1.0, offset: 3.14159265, min: 0.0,   max: 1.5, correct: false, init: 3.1416}
