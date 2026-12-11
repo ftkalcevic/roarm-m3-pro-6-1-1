@@ -154,11 +154,6 @@ correction, 0.26-0.29 deg from target. End-of-move corrections only run for erro
 A cancel or a new move brakes it smoothly to rest over `stop_time` (0.3 s); `joint_command`,
 `set_torque`, `calibrate`, a reboot or lost feedback stop it at once.
 
-Start kick (`start_kick`, servo steps, default 0 = off, settable while running): at the start
-of a move each moving joint's command is pushed that many steps ahead in its direction of
-motion, then faded back out within `start_kick_time` (0.5 s), so the joint breaks static
-friction as the plan starts instead of about 0.4 s later.
-
 With commands enabled the driver sets the servo gains on the shoulder and elbow to **P=32, I=0**
 at start and after every ESP32 reboot (RAM only; parameters `servo_p` and `servo_i`, launch
 argument `servo_i:=-1` keeps the firmware's P=16 I=4). P=32 roughly halves gravity sag and the
