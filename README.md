@@ -61,8 +61,8 @@ Custom serial commands added to Waveshare's JSON protocol:
 | `{"T":215,...}` (fields as `T:102`) | streaming joint command: latest wins (single slot, not the queue), so a stream can't back up |
 | `{"T":216}` | streaming counters: `{"T":216,"rx":N,"applied":N,"dropped":N}` |
 
-Other firmware changes: feedback streams continuously (`InfoPrint = 2`); shoulder and elbow boot
-with servo gains P=16 **I=4** (removes gravity sag).
+Other firmware changes: feedback streams continuously (`InfoPrint = 2`); base, shoulder and elbow
+boot with servo gains P=16 **I=4** (removes gravity sag; on the base, a 2.6 deg friction error).
 
 Homing (power-on and `{"T":100}`): every servo first holds where it is; then the elbow goes to 0
 (forearm straight in line with the upper arm); then shoulder and base to 0; then elbow roll, wrist
@@ -85,7 +85,7 @@ To restore the previous custom firmware (full flash write, wipes the current fir
 Set on 2026-12-11; they survive reflashing. Read them back with `/roarm/servo_register`.
 
 - **Calibration (middle position):** base (11), shoulder (12, 13; corrected 4.3 deg) and elbow (14).
-- **Dead band 2 steps** (registers 26 and 27): elbow (14) and shoulder (12, 13). Stops the
+- **Dead band 2 steps** (registers 26 and 27): elbow (14), shoulder (12, 13) and base (11, set 2026-12-13). Stops the
   integral term hunting across gear backlash. Other servos: 0.
 
 ## ROS 2
@@ -203,7 +203,8 @@ correction, 0.26-0.29 deg from target. End-of-move corrections only run for erro
 A cancel or a new move brakes it smoothly to rest over `stop_time` (0.3 s); `joint_command`,
 `set_torque`, `calibrate`, a reboot or lost feedback stop it at once.
 
-With commands enabled the driver sets the servo gains on the shoulder and elbow to **P=32, I=0**
+With commands enabled the driver sets the servo gains on the base, shoulder and elbow to **P=32, I=0**
+(not yet tested on the base)
 at start and after every ESP32 reboot (RAM only; parameters `servo_p` and `servo_i`, launch
 argument `servo_i:=-1` keeps the firmware's P=16 I=4). P=32 roughly halves gravity sag and the
 friction band compared with the firmware's P=16: final errors 0.09-0.26 deg against 0.6-0.96 deg,

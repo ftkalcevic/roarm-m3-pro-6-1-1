@@ -1294,7 +1294,7 @@ void RoArmM3_setJointPID(byte jointInput, float inputP, float inputI) {
 
 // reset the P&I/PID of RoArm-M2.
 void RoArmM3_resetPID() {
-  RoArmM3_setJointPID(BASE_JOINT, 16, 0);
+  RoArmM3_setJointPID(BASE_JOINT, 16, 4);      // CUSTOM: I=4 overcomes friction, was 2.6 deg short (tested 2026-12-13)
   RoArmM3_setJointPID(SHOULDER_JOINT, 16, 4);  // CUSTOM: I=4 removes gravity sag (tested 2026-12-11)
   RoArmM3_setJointPID(ELBOW_JOINT, 16, 4);     // CUSTOM: I=4 removes gravity sag (tested 2026-12-11)
   RoArmM3_setJointPID(WRIST_JOINT, 16, 0);

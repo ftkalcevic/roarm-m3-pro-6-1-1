@@ -24,10 +24,10 @@ Actions (with enable_commands):
 Also publishes (with enable_commands):
   /roarm/move_state      std_msgs/String            (JSON: state moving/correcting/done/stopped, joint errors)
 
-Servo gains: with enable_commands the driver sets the servo_i_joints (shoulder, elbow) to P=servo_p (default 32)
+Servo gains: with enable_commands the driver sets the servo_i_joints (base, shoulder, elbow) to P=servo_p (default 32)
 and I=servo_i (default 0) at start and after every ESP32 reboot. P=32 halves sag and the friction band. The servos' own integral term removes sag but makes the
 joint hop for seconds after every move; move_to corrects sag itself instead. servo_i:=-1 leaves the
-firmware's boot gains (P=16, I=4 on shoulder and elbow) alone.
+firmware's boot gains (P=16, I=4 on base, shoulder and elbow) alone.
 
 The joint list comes from a YAML file (the joint_map parameter), so joints can be added without code changes.
 
@@ -124,7 +124,7 @@ class RoArmDriver(Node):
         self.declare_parameter('max_correction', 0.15)    # rad; total correction allowed per joint
         self.declare_parameter('servo_i', 0)              # servo I gain for servo_i_joints; -1 = leave alone
         self.declare_parameter('servo_p', 32)             # firmware boots at 16; 32 halves sag and the friction band (tested 2026-12-11)
-        self.declare_parameter('servo_i_joints', ['shoulder_rotate', 'elbow_rotate'])
+        self.declare_parameter('servo_i_joints', ['base_rotate', 'shoulder_rotate', 'elbow_rotate'])
 
         path = self.get_parameter('joint_map').value
         if not path:
