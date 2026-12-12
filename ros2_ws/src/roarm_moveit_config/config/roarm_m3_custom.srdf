@@ -11,7 +11,7 @@
     <joint name="gripper"/>
   </group>
 
-  <!-- the power-on pose: upper arm vertical, forearm horizontal -->
+  <!-- upper arm vertical, forearm horizontal (the firmware's power-on pose has the elbow at 0 instead) -->
   <group_state name="home" group="arm">
     <joint name="base_rotate" value="0"/>
     <joint name="shoulder_rotate" value="0"/>

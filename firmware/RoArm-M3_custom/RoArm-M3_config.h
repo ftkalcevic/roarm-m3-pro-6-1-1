@@ -239,7 +239,7 @@ double radER;  // CUSTOM: elbow roll feedback
 
 double BASE_JOINT_RAD = 0;
 double SHOULDER_JOINT_RAD = 0;
-double ELBOW_JOINT_RAD = M_PI/2;
+double ELBOW_JOINT_RAD = 0;  // CUSTOM: homes to 0 (stock: M_PI/2)
 double WRIST_JOINT_RAD = 0;
 double ROLL_JOINT_RAD = 0;
 double EOAT_JOINT_RAD = M_PI;
@@ -248,7 +248,7 @@ double EOAT_JOINT_RAD_BUFFER;
 
 double BASE_JOINT_ANG  = 0;
 double SHOULDER_JOINT_ANG = 0;
-double ELBOW_JOINT_ANG = 90.0;
+double ELBOW_JOINT_ANG = 0;  // CUSTOM: homes to 0 (stock: 90)
 double WRIST_JOINT_ANG = 0;
 double ROLL_JOINT_ANG = 0;
 double EOAT_JOINT_ANG  = 180.0;
@@ -371,4 +371,4 @@ bool first_elbow=true;
 unsigned long prev_time = 0;
 
 String jsonFeedbackWeb = "";
-String outputString= "";
+String outputString= "";

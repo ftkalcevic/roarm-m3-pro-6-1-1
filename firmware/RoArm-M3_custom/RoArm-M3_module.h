@@ -275,6 +275,73 @@ bool setServosPID(byte InputID, byte InputP) {
 }
 
 
+// CUSTOM: homing (power-on and T:100). Order:
+//   1. every servo holds the position it is in, torque on
+//   2. elbow to 0 (forearm straight in line with the upper arm)
+//   3. shoulder and base to 0
+//   4. elbow roll, wrist, wrist roll to 0, gripper closed (its servo middle, M_PI)
+// If a servo in step 2 or 3 stops answering or doesn't arrive, homing stops and the arm holds where it is.
+// Unlike the stock code, SHOULDER_DRIVEN_SERVO is not released and re-zeroed here: both shoulder servos
+// keep their stored calibration (set with T:213).
+#define HOME_TOLERANCE   45     // steps, about 4 deg: more than the gravity sag at P=16
+#define HOME_TIMEOUT_MS  10000  // half a turn at ARM_SERVO_INIT_SPEED takes about 4 s
+#define HOME_PAIR_MAX    40     // steps the two shoulder servos may disagree by
+
+void RoArmM3_singleJointAbsCtrl(byte jointInput, double inputRad, u16 inputSpd, u8 inputAcc);
+void RoArmM3_getPosByServoFeedback();
+
+static bool homeReadServo(byte id){
+  for(int i = 0; i < 5; i++){
+    if(getFeedback(id, true) && servoFeedback[id - 11].pos >= 0){return true;}
+    delay(5);
+  }
+  return false;
+}
+
+// hold every servo where it is, and make the remembered joint goals match.
+// returns false if a base, shoulder or elbow servo doesn't answer.
+static bool homeHoldAll(){
+  bool ok = true;
+  for(byte id = BASE_SERVO_ID; id <= ELBOW_ROLL_SERVO_ID; id++){
+    if(homeReadServo(id)){
+      st.WritePosEx(id, servoFeedback[id - 11].pos, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+      st.EnableTorque(id, 1);
+    }
+    else if(id <= ELBOW_SERVO_ID){ok = false;}
+  }
+  RoArmM3_getPosByServoFeedback();
+  BASE_JOINT_RAD = radB;
+  SHOULDER_JOINT_RAD = radS;
+  ELBOW_JOINT_RAD = radE;
+  WRIST_JOINT_RAD = radT;
+  ROLL_JOINT_RAD = radR;
+  EOAT_JOINT_RAD = radG;
+  ELBOW_ROLL_JOINT_RAD = radER;
+  ELBOW_ROLL_JOINT_ANG = radER * 180 / M_PI;
+  return ok;
+}
+
+// wait until a servo is near its goal. Never releases torque, never waits forever.
+static bool homeWait(byte id, int goal){
+  uint32_t start = millis();
+  while(millis() - start < HOME_TIMEOUT_MS){
+    if(!homeReadServo(id)){return false;}
+    if(abs(servoFeedback[id - 11].pos - goal) <= HOME_TOLERANCE){return true;}
+    delay(20);
+  }
+  return false;
+}
+
+static void homeMove(byte joint, double rad){
+  RoArmM3_singleJointAbsCtrl(joint, rad, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+}
+
+static void homeAbort(const char* why){
+  homeHoldAll();
+  Serial.print("Homing stopped, holding position: ");
+  Serial.println(why);
+}
+
 // move every joint to its init position.
 // it moves only when RoArmM3_initCheckSucceed is 1.
 void RoArmM3_moveInit() {
@@ -282,49 +349,36 @@ void RoArmM3_moveInit() {
     if(InfoPrint == 1){Serial.println("Init failed, skip moveInit.");}
     return;
   }
-  else if(InfoPrint == 1){Serial.println("Stop moving to initPos.");}
 
-  // move BASE_SERVO to middle position.
-  if(InfoPrint == 1){Serial.println("Moving BASE_JOINT to initPos.");}
-  st.WritePosEx(BASE_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+  // 1. hold
+  if(!homeHoldAll()){homeAbort("a base, shoulder or elbow servo doesn't answer");return;}
+  // the shoulder servos are mirrored, so their positions add up to twice the middle.
+  int pairError = servoFeedback[SHOULDER_DRIVING_SERVO_ID - 11].pos +
+                  servoFeedback[SHOULDER_DRIVEN_SERVO_ID - 11].pos - 2 * ARM_SERVO_MIDDLE_POS;
+  if(abs(pairError) > HOME_PAIR_MAX){homeAbort("shoulder servos disagree, calibrate the shoulder");return;}
 
-  // release SHOULDER_DRIVEN_SERVO torque.
-  if(InfoPrint == 1){Serial.println("Unlock the torque of SHOULDER_DRIVEN_SERVO.");}
-  servoTorqueCtrl1(SHOULDER_DRIVEN_SERVO_ID, 0);
+  // 2. elbow
+  homeMove(ELBOW_JOINT, 0);
+  if(!homeWait(ELBOW_SERVO_ID, goalPos[3])){homeAbort("elbow didn't reach 0");return;}
+  delay(300);
 
-  // move SHOULDER_DRIVING_SERVO to middle position.
-  if(InfoPrint == 1){Serial.println("Moving SHOULDER_JOINT to initPos.");}
-  st.WritePosEx(SHOULDER_DRIVING_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+  // 3. shoulder and base together
+  homeMove(SHOULDER_JOINT, 0);
+  homeMove(BASE_JOINT, 0);
+  if(!homeWait(SHOULDER_DRIVING_SERVO_ID, goalPos[1])){homeAbort("shoulder didn't reach 0");return;}
+  if(!homeWait(BASE_SERVO_ID, goalPos[0])){homeAbort("base didn't reach 0");return;}
+  delay(300);
 
-  // check SHOULDER_DRIVEING_SERVO position.
-  if(InfoPrint == 1){Serial.println("...");}
-  waitMove2Goal(SHOULDER_DRIVING_SERVO_ID, ARM_SERVO_MIDDLE_POS, 120);
-
-  // wait for the jitter to go away.
-  delay(1200);
-
-  // set the position as the middle of the SHOULDER_DRIVEN_SERVO.
-  if(InfoPrint == 1){Serial.println("Set this pos as the middle pos for SHOULDER_DRIVEN_SERVO.");}
-  setMiddlePos(SHOULDER_DRIVEN_SERVO_ID);
-
-  // SHOULDER_DRIVEN_SERVO starts producing torque.
-  if(InfoPrint == 1){Serial.println("SHOULDER_DRIVEN_SERVO starts producing torque.");}
-  servoTorqueCtrl1(SHOULDER_DRIVEN_SERVO_ID, 1);
-  delay(10);
-
-  // move ELBOW_SERVO to middle position.
-  if(InfoPrint == 1){Serial.println("Moving ELBOW_SERVO to middle position.");}
-  st.WritePosEx(ELBOW_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
-  waitMove2Goal(ELBOW_SERVO_ID, ARM_SERVO_MIDDLE_POS, 80);
-  st.WritePosEx(WRIST_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
-  st.WritePosEx(ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
-  st.WritePosEx(ELBOW_ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
-  ELBOW_ROLL_JOINT_RAD = 0;
-
-  if(InfoPrint == 1){Serial.println("Moving GRIPPER_SERVO to middle position.");}
-  st.WritePosEx(GRIPPER_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
-
-  delay(1000);
+  // 4. the rest. The gripper isn't waited for: it may be holding something.
+  homeMove(ELBOW_ROLL_JOINT, 0);
+  ELBOW_ROLL_JOINT_ANG = 0;
+  homeMove(WRIST_JOINT, 0);
+  homeMove(ROLL_JOINT, 0);
+  homeMove(EOAT_JOINT, M_PI);
+  if(!homeWait(ELBOW_ROLL_SERVO_ID, goalPos[7])){Serial.println("Homing: elbow roll didn't reach 0");}
+  if(!homeWait(WRIST_SERVO_ID, goalPos[4])){Serial.println("Homing: wrist didn't reach 0");}
+  if(!homeWait(ROLL_SERVO_ID, goalPos[5])){Serial.println("Homing: wrist roll didn't reach 0");}
+  delay(300);
 }
 
 
@@ -374,6 +428,7 @@ int RoArmM3_shoulderJointCtrlRad(byte returnType, double radInput, u16 speedInpu
   else if(returnType == SHOULDER_DRIVEN_SERVO_ID){
     return goalPos[2];
   }
+  return goalPos[1];  // CUSTOM: was missing (undefined behaviour for returnType 0 and 1)
 }
 
 
@@ -1616,4 +1671,4 @@ void constantHandle() {
     RoArmM3_goalPosMove();
     RoArmM3_lastPosUpdate();
   }
-}
+}

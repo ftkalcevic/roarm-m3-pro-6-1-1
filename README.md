@@ -64,6 +64,14 @@ Custom serial commands added to Waveshare's JSON protocol:
 Other firmware changes: feedback streams continuously (`InfoPrint = 2`); shoulder and elbow boot
 with servo gains P=16 **I=4** (removes gravity sag).
 
+Homing (power-on and `{"T":100}`): every servo first holds where it is; then the elbow goes to 0
+(forearm straight in line with the upper arm); then shoulder and base to 0; then elbow roll, wrist
+and wrist roll to 0 and the gripper closed. The arm ends pointing straight up. If a base, shoulder
+or elbow servo doesn't answer or arrive within 10 s, homing stops and the arm holds where it is
+(message on serial). Homing no longer re-zeroes shoulder servo 13 (the stock firmware did, every
+time), so the stored shoulder calibration is what counts; if the two shoulder servos disagree by
+more than 40 steps it refuses to home until the shoulder is calibrated (`T:213`).
+
 Serial: **921600 baud** (since 2026-12-11; was 115200). Feedback streams at about 59 Hz.
 
 Opening the serial port resets the ESP32 and the arm drives to its power-on pose.
@@ -139,7 +147,7 @@ ros-jazzy-moveit-kinematics ros-jazzy-moveit-simple-controller-manager ros-jazzy
 ros-jazzy-moveit-ros-planning-interface ros-jazzy-moveit-py ros-jazzy-pick-ik` (no RViz on the Jetson).
 
 - Groups: `arm` (base_link to hand_link, six joints including the elbow roll) and `gripper`.
-  Named poses: `home` (power-on pose), `open`, `closed`. IK: `pick_ik`. Planner: OMPL RRTConnect.
+  Named poses: `home` (upper arm vertical, forearm horizontal; not the power-on pose, which has the elbow at 0), `open`, `closed`. IK: `pick_ik`. Planner: OMPL RRTConnect.
 - Speed limits (`config/joint_limits.yaml`) are 0.7 rad/s, scaled by 0.5 by default, under the
   driver's servo limit. Execution goes to the driver's two actions (`config/moveit_controllers.yaml`).
 - **The URDF has no collision shapes**, so MoveIt can't keep the arm off itself, the table or
