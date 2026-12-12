@@ -5,7 +5,7 @@
 # A new move_to, a /roarm/joint_command or a torque/calibrate call stops a move in progress.
 string[] joints
 float64[] positions   # radians, URDF convention
-float64 duration      # seconds; 0 = choose from the driver's max_joint_speed
+float64 duration      # seconds; 0 = choose from the driver's max_joint_speed; lengthened if a joint would pass its max_speed
 ---
 bool success
 string message

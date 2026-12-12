@@ -58,6 +58,7 @@ from roarm_msgs.srv import CalibrateJoint, MoveTo, ServoRegister, SetGains, SetT
 from .motion import MinJerkPlan, SplinePlan, minjerk
 
 STEP_RAD = 2 * math.pi / 4096     # one servo step
+MAX_SPEED_CEILING = 4.0           # rad/s; the arm is rated 40 rpm (4.2 rad/s) with no load
 
 
 class Joint:
@@ -77,6 +78,10 @@ class Joint:
         # Firmware angle the servo is sent to at power-on. Until the driver has commanded a joint, it assumes
         # the servo is still aiming there (if the joint is near it), rather than at its sagged measured position.
         self.init = d.get('init')
+        # Fastest peak speed move_to may use on this joint, rad/s; None = the driver's max_joint_speed
+        self.max_speed = None if d.get('max_speed') is None else float(d['max_speed'])
+        if self.max_speed is not None and not 0.0 < self.max_speed <= MAX_SPEED_CEILING:
+            raise ValueError(f'joint {self.name}: max_speed must be over 0 and at most {MAX_SPEED_CEILING} rad/s')
         if self.sign == 0.0:
             raise ValueError(f'joint {self.name}: sign must be non-zero')
 
@@ -104,7 +109,7 @@ class RoArmDriver(Node):
         self.declare_parameter('stream_command', 215)     # 215: latest-wins streaming (firmware from 2026-12-11); 102: older
         self.declare_parameter('stream_speed', 600)       # servo speed limit while streaming, steps/s (above the plan)
         self.declare_parameter('stream_acc', 50)          # servo acceleration while streaming, 1-254 (x100 steps/s^2). Settable while running
-        self.declare_parameter('max_joint_speed', 0.5)    # rad/s peak, for move_to with duration 0
+        self.declare_parameter('max_joint_speed', 0.5)    # rad/s peak: move_to with duration 0, corrections, gripper action, joints without max_speed
         self.declare_parameter('min_duration', 0.4)       # s, shortest move or correction
         self.declare_parameter('settle_time', 0.3)        # s after a move before measuring the error
         self.declare_parameter('max_corrections', 2)
@@ -446,12 +451,28 @@ class RoArmDriver(Node):
         """Fastest joint speed a plan may ask for, rad/s: under the servo speed limit used while streaming."""
         return 0.85 * self.stream_speed * STEP_RAD
 
-    def plan_duration(self, dists, asked=0.0):
+    def stream_cap(self, peak):
+        """Servo speed limit (steps/s) to send with a stream whose fastest joint peaks at peak rad/s."""
+        return max(self.stream_speed, math.ceil(peak / (0.85 * STEP_RAD)))
+
+    def move_duration(self, dists, asked):
+        """Duration for a move_to ({joint: distance}) and the joint that made it longer than asked, or None.
+        asked 0: the gentle max_joint_speed. Otherwise as asked, unless that takes a joint over its max_speed."""
+        gentle = min(self.max_joint_speed, self.servo_speed_limit())
+        need, slowest = self.min_duration, None
+        for n, d in dists.items():
+            lim = self.by_name[n].max_speed or gentle
+            if asked <= 0:
+                lim = min(lim, gentle)
+            if 1.875 * abs(d) / lim > need:
+                need, slowest = 1.875 * abs(d) / lim, n
+        return max(asked, need), (slowest if 0 < asked < need - 1e-3 else None)
+
+    def plan_duration(self, dists):
         """Duration so no joint's minimum-jerk peak speed (1.875 d/T) exceeds max_joint_speed or what the
         servo speed limit allows."""
         vmax = min(self.max_joint_speed, self.servo_speed_limit())
-        need = max([1.875 * abs(d) / vmax for d in dists] + [self.min_duration])
-        return max(asked, need)
+        return max([1.875 * abs(d) / vmax for d in dists] + [self.min_duration])
 
     def publish_move(self, **kw):
         self.move_pub.publish(String(data=json.dumps(kw, separators=(',', ':'))))
@@ -482,6 +503,7 @@ class RoArmDriver(Node):
         """Bring a stream moving at velocity v (rad/s) at position p (commanded, URDF) smoothly to rest: speed falls
         as 1 - minjerk over stop_time, covering v * stop_time / 2. A hard stop interrupts it."""
         hard0 = self.hard_stops
+        cap = self.stream_cap(max(abs(x) for x in v.values()))
         Tb = self.stop_time
         period = 1.0 / self.stream_rate
         t0 = time.monotonic()
@@ -495,7 +517,7 @@ class RoArmDriver(Node):
             if cmd is None:
                 return
             cmd['T'] = self.stream_t
-            cmd['spd'] = self.stream_speed
+            cmd['spd'] = cap
             cmd['acc'] = self.stream_acc
             self.write(cmd)
             if u >= 1.0:
@@ -542,7 +564,7 @@ class RoArmDriver(Node):
         gen = self.start_motion('new move_to')
         carry = {n: self.move_offset.get(n, 0.0) for n in goals}
         start = {n: self.commanded(self.by_name[n]) - carry[n] for n in goals}   # intended start
-        T = self.plan_duration([goals[n] - start[n] for n in goals], req.duration)
+        T, slowest = self.move_duration({n: goals[n] - start[n] for n in goals}, req.duration)
         plan = MinJerkPlan(start, goals, T)
 
         def run():
@@ -554,6 +576,11 @@ class RoArmDriver(Node):
         resp.success = True
         resp.duration = T
         resp.message = f'moving {list(goals)} over {T:.2f} s'
+        if T > req.duration > 0:
+            lim = (self.by_name[slowest].max_speed or self.max_joint_speed) if slowest else None
+            resp.message += (f' (asked for {req.duration:.2f} s; '
+                             + (f'{slowest} is limited to {lim:g} rad/s)' if slowest else 'shortest move allowed)'))
+            self.get_logger().warn(resp.message)
         return resp
 
     def stream(self, gen, plan, state, carry=None, track=False, on_tick=None):
@@ -578,6 +605,7 @@ class RoArmDriver(Node):
         joints = plan.joints
         T = plan.T
         gain = self.track_gain if track else 0.0
+        cap = self.stream_cap(max(plan.peak_speed(n) for n in joints))
         integ = {n: (carry.get(n, 0.0) if gain > 0 and self.by_name[n].correct else 0.0) for n in joints}
         fade = {n: (0.0 if gain > 0 and self.by_name[n].correct else carry.get(n, 0.0)) for n in joints}
         t0 = time.monotonic()
@@ -622,7 +650,7 @@ class RoArmDriver(Node):
                 self.publish_move(state='stopped', reason='command refused (see log)')
                 return None
             cmd['T'] = self.stream_t
-            cmd['spd'] = self.stream_speed
+            cmd['spd'] = cap
             cmd['acc'] = self.stream_acc
             self.write(cmd)
             last_out, last_v = out, {n: plan.vel(n, t) for n in joints}

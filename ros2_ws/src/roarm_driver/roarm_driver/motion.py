@@ -36,6 +36,9 @@ class MinJerkPlan:
         u = self._s(t)
         return (self.b[n] - self.a[n]) / self.T * 30 * u * u * (1 - u) * (1 - u)
 
+    def peak_speed(self, n):
+        return 1.875 * abs(self.b[n] - self.a[n]) / self.T
+
 
 def _poly(c, h):
     """Evaluate position and velocity of a polynomial with coefficients c (ascending) at h."""

@@ -187,7 +187,13 @@ gripper). Errors inside the joints' friction band (about 0.6-1 deg at servo P=16
 to corrections; scaling corrections up (`correction_boost`) made joints jump past the target, so
 it is off by default. Until the driver has
 commanded a joint, it assumes the servo is still aiming at its power-on angle (`init` in the joint
-map) if the joint is within 0.07 rad of it, so the first move doesn't add the sag again. `duration: 0` picks a duration from `max_joint_speed` (0.5 rad/s peak).
+map) if the joint is within 0.07 rad of it, so the first move doesn't add the sag again. `duration: 0` picks a gentle duration from `max_joint_speed` (0.5 rad/s peak).
+
+Speed limits for `move_to` are per joint, `max_speed` in the joint map (peak rad/s): wrist roll, elbow
+roll and gripper 2.0, wrist 1.0, base, shoulder and elbow 0.5. Peak speed is 1.875 x distance /
+duration, so 2 rad on the wrist roll takes at least 1.9 s. A shorter `duration` is lengthened, and
+the reply says so and names the joint. Trajectories (MoveIt) keep their 0.78 rad/s limit, and the
+gripper action and corrections stay at `max_joint_speed`.
 
 In-motion correction (`track_gain`, 1/s, default **6**, 0 = off; can be changed while running with
 `ros2 param set /roarm_driver track_gain 0.0`): while the plan moves a joint, the driver compares
