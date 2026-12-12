@@ -195,6 +195,11 @@ duration, so 2 rad on the wrist roll takes at least 1.9 s. A shorter `duration` 
 the reply says so and names the joint. Trajectories (MoveIt) keep their 0.78 rad/s limit, and the
 gripper action and corrections stay at `max_joint_speed`.
 
+The wrist roll has `track: false` in the joint map, which turns the in-motion correction below off for
+it. At speed the servo lags the plan by far more than `track_delay` (about 25 deg at 2 rad/s), and the
+correction took that for sag: 3.1 deg overshoot on a 2 rad, 2.5 s move. Without it: no overshoot and
+0.26 deg final error, down to 2 s (2026-12-13). The elbow roll and wrist have not been tested at their limits.
+
 In-motion correction (`track_gain`, 1/s, default **6**, 0 = off; can be changed while running with
 `ros2 param set /roarm_driver track_gain 0.0`): while the plan moves a joint, the driver compares
 the arm with where the plan was `track_delay` (0.05 s) ago and adds `track_gain` x error x dt to

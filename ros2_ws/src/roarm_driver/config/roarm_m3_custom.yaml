@@ -11,6 +11,7 @@
 #   servos: bus servo IDs that drive the joint (for /roarm/set_torque and /roarm/calibrate)
 #   calib_pose: how to hold the joint when calibrating its zero
 #   correct: false = move_to leaves its error alone (gripper: its "error" is whatever it holds)
+#   track: false = no in-motion sag correction (track_gain) on this joint; end-of-move corrections still run
 #   init:   firmware angle the servo is sent to at power-on (the driver assumes it is still aiming there
 #           until it commands the joint, if the joint is within init_tolerance of it)
 #   max_speed: fastest peak speed move_to may use, rad/s (chosen by judgement 2026-12-13, not measured;
@@ -25,6 +26,6 @@ joints:
   - {name: elbow_roll,      fb: er, load: tER, cmd: elbowRoll, sign: 1.0,  offset: 0.0,        min: -3.14, max: 3.14, fw_joint: 7, servos: [18],     calib_pose: zero = wrist hinge parallel to the elbow hinge, init: 0.0, max_speed: 2.0}
   - {name: wrist_rotate,    fb: t,  load: tT,  cmd: wrist,     sign: 1.0,  offset: 0.0,        min: -1.57, max: 1.57, fw_joint: 4, servos: [15],     calib_pose: zero = hand in line with the forearm, init: 0.0, max_speed: 1.0}
   # wrist_roll sign not yet verified against the real arm.
-  - {name: wrist_roll,      fb: r,  load: tR,  cmd: roll,      sign: 1.0,  offset: 0.0,        min: -3.14, max: 3.14, fw_joint: 5, servos: [16],     calib_pose: zero = hand roll at its zero, init: 0.0, max_speed: 2.0}
+  - {name: wrist_roll,      fb: r,  load: tR,  cmd: roll,      sign: 1.0,  offset: 0.0,        min: -3.14, max: 3.14, fw_joint: 5, servos: [16],     calib_pose: zero = hand roll at its zero, init: 0.0, max_speed: 2.0, track: false}
   # Gripper: firmware 3.14 = closed -> URDF 0 = closed. Opening direction not yet verified.
   - {name: gripper,         fb: g,  load: tG,  cmd: hand,      sign: -1.0, offset: 3.14159265, min: 0.0,   max: 1.5,  fw_joint: 6, correct: false, servos: [17],     calib_pose: zero = gripper fully closed, init: 3.1416, max_speed: 2.0}

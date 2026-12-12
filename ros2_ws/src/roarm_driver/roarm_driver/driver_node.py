@@ -75,6 +75,9 @@ class Joint:
         self.fw_joint = d.get('fw_joint')
         self.calib_pose = d.get('calib_pose', '')
         self.correct = bool(d.get('correct', True))   # move_to corrects sag on this joint (not the gripper)
+        # In-motion sag tracking (track_gain) on this joint. Off where there is little sag and moves are fast: the
+        # servo's normal lag then looks like sag, and the correction makes it overshoot.
+        self.track = self.correct and bool(d.get('track', True))
         # Firmware angle the servo is sent to at power-on. Until the driver has commanded a joint, it assumes
         # the servo is still aiming there (if the joint is near it), rather than at its sagged measured position.
         self.init = d.get('init')
@@ -606,8 +609,8 @@ class RoArmDriver(Node):
         T = plan.T
         gain = self.track_gain if track else 0.0
         cap = self.stream_cap(max(plan.peak_speed(n) for n in joints))
-        integ = {n: (carry.get(n, 0.0) if gain > 0 and self.by_name[n].correct else 0.0) for n in joints}
-        fade = {n: (0.0 if gain > 0 and self.by_name[n].correct else carry.get(n, 0.0)) for n in joints}
+        integ = {n: (carry.get(n, 0.0) if gain > 0 and self.by_name[n].track else 0.0) for n in joints}
+        fade = {n: (0.0 if gain > 0 and self.by_name[n].track else carry.get(n, 0.0)) for n in joints}
         t0 = time.monotonic()
         k = 0
         tick_every = max(1, int(round(self.stream_rate / 10)))
@@ -636,7 +639,7 @@ class RoArmDriver(Node):
             if gain > 0:
                 for n in joints:
                     j = self.by_name[n]
-                    if not j.correct or j.fb not in self.last_fw:
+                    if not j.track or j.fb not in self.last_fw:
                         continue
                     w = min(1.0, abs(plan.vel(n, t)) / self.track_fade)
                     e = plan.pos(n, max(0.0, t - self.track_delay)) - self.measured(j)
