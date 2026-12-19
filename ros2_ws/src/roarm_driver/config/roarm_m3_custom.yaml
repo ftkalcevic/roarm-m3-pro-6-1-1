@@ -23,7 +23,7 @@ joints:
   - {name: shoulder_rotate, fb: s,  load: tS,  cmd: shoulder,  sign: 1.0,  offset: 0.0,        min: -1.57, max: 1.57, fw_joint: 2, servos: [12, 13], calib_pose: zero = upper arm vertical; or rest it at a measured angle, init: 0.0, max_speed: 0.5}
   - {name: elbow_rotate,    fb: e,  load: tE,  cmd: elbow,     sign: 1.0,  offset: 0.0,        min: 0.0,   max: 3.14, fw_joint: 3, servos: [14],     calib_pose: zero = forearm straight in line with the upper arm; at 90 deg give angle 90 degrees true, init: 0.0, max_speed: 0.5}
   # Elbow (forearm) roll: firmware ELBOW_ROLL_JOINT 7, bus servo ID 18 (labelled #6). + = RHR about elbow->wrist axis.
-  - {name: elbow_roll,      fb: er, load: tER, cmd: elbowRoll, sign: 1.0,  offset: 0.0,        min: -3.14, max: 3.14, fw_joint: 7, servos: [18],     calib_pose: zero = wrist hinge parallel to the elbow hinge, init: 0.0, max_speed: 2.0}
+  - {name: elbow_roll,      fb: er, load: tER, cmd: elbowRoll, sign: 1.0,  offset: 0.0,        min: -3.14, max: 3.14, fw_joint: 7, servos: [18],     calib_pose: zero = wrist hinge at 90 deg to the elbow hinge (matches the URDF), init: 0.0, max_speed: 2.0}
   - {name: wrist_rotate,    fb: t,  load: tT,  cmd: wrist,     sign: 1.0,  offset: 0.0,        min: -1.57, max: 1.57, fw_joint: 4, servos: [15],     calib_pose: zero = hand in line with the forearm, init: 0.0, max_speed: 1.0}
   # wrist_roll sign not yet verified against the real arm.
   - {name: wrist_roll,      fb: r,  load: tR,  cmd: roll,      sign: 1.0,  offset: 0.0,        min: -3.14, max: 3.14, fw_joint: 5, servos: [16],     calib_pose: zero = hand roll at its zero, init: 0.0, max_speed: 2.0, track: false}

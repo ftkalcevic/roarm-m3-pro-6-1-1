@@ -85,6 +85,8 @@ To restore the previous custom firmware (full flash write, wipes the current fir
 Set on 2026-12-11; they survive reflashing. Read them back with `/roarm/servo_register`.
 
 - **Calibration (middle position):** base (11), shoulder (12, 13; corrected 4.3 deg) and elbow (14).
+  2026-12-19, after the elbow-roll rebuild and the end-effector quick release: elbow roll (18), wrist roll (16;
+  corrected 8.1 deg) and the others rechecked; wrist (15) needed no change. Home pose checked on the arm.
 - **Dead band 2 steps** (registers 26 and 27): elbow (14), shoulder (12, 13) and base (11, set 2026-12-13). Stops the
   integral term hunting across gear backlash. Other servos: 0.
 
@@ -237,7 +239,7 @@ Tools in `roarm_driver/tools/`: `gain_sweep.py`, `step_test.py`, `hold_watch.py`
 mesh paths changed to `package://roarm_description/...` (spaces in mesh names replaced by
 underscores; `foxglove_bridge` won't serve them otherwise) and one fix: the `elbow_roll` joint
 origin is rotated -90 deg about Z. At an elbow-roll reading of 0 the real wrist hinge is at 90 deg
-to the elbow hinge.
+to the elbow hinge. This is the arm's correct zero (confirmed after the 2026-12-19 rebuild): keep it.
 
 ### Lichtblick / Foxglove
 
