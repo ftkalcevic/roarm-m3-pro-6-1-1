@@ -43,7 +43,7 @@ try:
         last_rx = now
         pos, spd, cur = struct.unpack(">hhh", data[:6])
         temp, err = struct.unpack("b", data[6:7])[0], data[7]
-        print(f"\rpos {pos * 0.1:8.1f} deg   speed {spd * 10 / 14 / 36 * 6:7.1f} deg/s   "
+        print(f"\rpos {pos * 0.1:8.1f} deg (raw {pos:6d} 0x{pos & 0xFFFF:04X})   speed {spd * 10 / 14 / 36 * 6:7.1f} deg/s   "
               f"cur {cur * 0.01:5.2f} A   temp {temp} C   err {err}  ", end="", flush=True)
 except KeyboardInterrupt:
     zero_torque()
