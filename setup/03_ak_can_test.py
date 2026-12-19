@@ -8,6 +8,7 @@ Usage:
   03_ak_can_test.py mit_spin ID VEL [secs]   MIT velocity spin (rad/s, kd only), then stop + exit
   03_ak_can_test.py servo_rpm ID ERPM [secs] servo-mode RPM spin, then stop
   03_ak_can_test.py servo_current ID A [secs]
+  03_ak_can_test.py servo_pos ID DEG [ERPM] [ACC]   pos-speed loop to output DEG, wait, release
 """
 import socket, struct, sys, time
 
@@ -133,6 +134,28 @@ def main():
             mit_cmd(s, mid, v=0.0, kd=1.0); time.sleep(0.01)
         send(s, mid, MIT_EXIT); dump(s, 0.1, True)
         print("stopped, exited motor mode")
+    elif cmd == "servo_pos":
+        mid, tgt = int(a[1], 0), float(a[2])
+        erpm = float(a[3]) if len(a) > 3 else 1000
+        acc = float(a[4]) if len(a) > 4 else 2000
+        t0, done, last = time.time(), None, None
+        while time.time() - t0 < 15:
+            send(s, (6 << 8) | mid, struct.pack(">ihh", int(tgt * 10000), int(erpm / 10), int(acc / 10)), ext=True)
+            r = recv(s)
+            if r and r[1] and r[0] == 0x2900 | mid:
+                last = r
+                pos, spd = struct.unpack(">hh", r[2][:4])
+                if abs(pos * 0.1 - tgt) < 0.3 and spd == 0:
+                    done = done or time.time()
+                    if time.time() - done > 0.5:
+                        break
+                else:
+                    done = None
+            time.sleep(0.01)
+        print(f"after {time.time()-t0:.2f}s:", decode(*last) if last else "no reply")
+        for _ in range(30):
+            send(s, (1 << 8) | mid, struct.pack(">i", 0), ext=True); time.sleep(0.01)
+        print("released (current 0)")
     elif cmd in ("servo_rpm", "servo_current"):
         mid, val = int(a[1], 0), float(a[2])
         secs = float(a[3]) if len(a) > 3 else 2
