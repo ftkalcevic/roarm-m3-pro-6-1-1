@@ -8,6 +8,7 @@ Visualised in Lichtblick (or Foxglove) on a PC through `foxglove_bridge`.
 
 | Path | What |
 |---|---|
+| `start_arm.sh` | Starts everything to run the arm (Jetson), or RViz (PC) |
 | `setup/01_install_ros2_jazzy.sh` | Installs ROS 2 Jazzy ros-base, dev tools, rosdep, colcon, foxglove-bridge |
 | `setup/02_read_feedback.py` | Stand-alone serial check: reads the arm's JSON feedback (sends only `{"T":105}`) |
 | `firmware/RoArm-M3_custom/` | ESP32 firmware: Waveshare's 2026-07-01 release plus the custom changes (see its git history) |
@@ -91,6 +92,19 @@ Set on 2026-12-11; they survive reflashing. Read them back with `/roarm/servo_re
   integral term hunting across gear backlash. Other servos: 0.
 
 ## ROS 2
+
+### Quick start: `start_arm.sh`
+
+```bash
+./start_arm.sh               # Jetson: driver, robot_state_publisher, foxglove_bridge and MoveIt; moves enabled
+./start_arm.sh --read-only   # same, but the driver refuses every move
+./start_arm.sh rviz          # PC (WSL), in its clone of this repo: RViz with the MotionPlanning panel
+```
+
+It asks before starting, because opening the serial port can make the arm home (`-y` skips the question),
+then prints the address for Lichtblick. Ctrl-C stops everything it started; MoveIt takes about 5 s to exit.
+
+### Starting the parts by hand
 
 ```bash
 cd ros2_ws && colcon build --symlink-install
