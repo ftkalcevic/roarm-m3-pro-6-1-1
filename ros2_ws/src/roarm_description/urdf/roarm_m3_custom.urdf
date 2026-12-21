@@ -235,7 +235,7 @@
     <joint name="wrist_roll" type="revolute">
         <parent link="wrist_link"/>
         <child link="hand_link"/>
-        <origin xyz="-0.013813 0 0.054458" rpy="0 0 0" />
+        <origin xyz="-0.013813 0 0.063458" rpy="0 0 0" />
         <axis xyz="0 0 1" />
         <limit lower="-3.14" upper="3.14" effort="0" velocity="0" />
     </joint>
