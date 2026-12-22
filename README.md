@@ -35,6 +35,12 @@ Visualised in Lichtblick (or Foxglove) on a PC through `foxglove_bridge`.
 Elbow roll: + is the right-hand rule about the elbow-to-wrist axis; limits +/-pi (cable wrap is
 the only mechanical limit).
 
+Elbow: -pi/2 to pi (stock firmware: 0 to pi). Since 2026-12-22 the firmware puts elbow 0 at servo step 1636
+(`ARM_ELBOW_ZERO_POS` in `RoArm-M3_config.h`, stock 1024), so -pi/2 is step 612 rather than the 0/4095 wrap.
+The elbow servo (14) was recalibrated to suit: its plain calibration (2048) with the elbow at 36.2 deg, which
+put straight at 1636. Firmware with the stock zero would put every elbow angle about 36 deg off. A `T:213` on the
+elbow keeps the zero; shifting the calibration by a few hundred steps with `T:213` failed (ok false) on this servo.
+
 ## Firmware
 
 Build tools (no sudo needed): `arduino-cli` in `~/.local/bin`, ESP32 core **3.0.7** (matches
@@ -67,7 +73,8 @@ boot with servo gains P=16 **I=4** (removes gravity sag; on the base, a 2.6 deg 
 
 Homing (power-on and `{"T":100}`): every servo first holds where it is; then the elbow goes to 0
 (forearm straight in line with the upper arm); then shoulder and base to 0; then elbow roll, wrist
-and wrist roll to 0 and the gripper closed. The arm ends pointing straight up. If a base, shoulder
+and wrist roll to 0. The gripper stays where it is (2026-12-22): the ROS driver homes it by stalling,
+see "Gripper homing". The arm ends pointing straight up. If a base, shoulder
 or elbow servo doesn't answer or arrive within 10 s, homing stops and the arm holds where it is
 (message on serial). Homing no longer re-zeroes shoulder servo 13 (the stock firmware did, every
 time), so the stored shoulder calibration is what counts; if the two shoulder servos disagree by
@@ -85,13 +92,42 @@ To restore the previous custom firmware (full flash write, wipes the current fir
 
 Set on 2026-12-11; they survive reflashing. Read them back with `/roarm/servo_register`.
 
-- **Calibration (middle position):** base (11), shoulder (12, 13; corrected 4.3 deg) and elbow (14).
+- **Calibration (middle position):** base (11), shoulder (12, 13; corrected 4.3 deg) and elbow (14). Elbow (14) redone 2026-12-22 for the
+  new elbow zero (see Joints).
   2026-12-19, after the elbow-roll rebuild and the end-effector quick release: elbow roll (18), wrist roll (16;
   corrected 8.1 deg) and the others rechecked; wrist (15) needed no change. Home pose checked on the arm.
 - **Dead band 2 steps** (registers 26 and 27): elbow (14), shoulder (12, 13) and base (11, set 2026-12-13). Stops the
   integral term hunting across gear backlash. Other servos: 0.
+- **Rail gripper servo ID 17** (2026-12-22; was 2), the same ID as the stock gripper, because the firmware
+  hard-codes the gripper as 17. Only one tool is ever plugged in. A new tool's servo needs its ID set the
+  same way: `{"T":501,"raw":<old>,"new":17}` with the other gripper unplugged. Middle position not yet calibrated:
+  stall homing finds the exact zero, but the closed position should sit near servo step 2047 so the firmware's
+  700-3396 step clamp leaves room to open (see "Gripper homing").
 
 ## ROS 2
+
+### Build
+
+Needs ROS 2 Jazzy (`setup/01_install_ros2_jazzy.sh`). Build on each machine that runs the arm or RViz:
+
+```bash
+cd ros2_ws
+source /opt/ros/jazzy/setup.bash
+rosdep install --from-paths src --ignore-src -y   # first time, or after a package.xml changes
+colcon build --symlink-install
+```
+
+**Rebuild after every `git pull` that adds, renames or deletes files**, such as a new end effector,
+mesh, xacro or launch file. `--symlink-install` links each file into `install/` one at a time, so
+edits to existing files take effect without a rebuild, but new files are invisible until you rebuild.
+The symptom is a launch error such as `File .../install/roarm_moveit_config/share/.../roarm_m3_custom.srdf.xacro doesn't exist`.
+Changes to message or service definitions in `roarm_msgs` and changes to `setup.py` also need a rebuild.
+
+If a build looks stale (for example, after removing files), do a clean build:
+
+```bash
+cd ros2_ws && rm -rf build install log && colcon build --symlink-install
+```
 
 ### Quick start: `start_arm.sh`
 
@@ -109,8 +145,7 @@ then prints the address for Lichtblick. Ctrl-C stops everything it started; Move
 ### Starting the parts by hand
 
 ```bash
-cd ros2_ws && colcon build --symlink-install
-source ros2_ws/install/setup.bash
+source ros2_ws/install/setup.bash          # after building (see Build)
 ros2 launch roarm_driver roarm.launch.py                        # read-only
 ros2 launch roarm_driver roarm.launch.py enable_commands:=true  # accept commands and services
 ros2 launch roarm_driver roarm.launch.py model:=roarm_m3        # stock arm
@@ -158,7 +193,27 @@ python3 ros2_ws/src/roarm_driver/tools/traj_test.py shoulder_rotate,elbow_rotate
 interface): `command.position` is the opening in rad (0 = closed, up to 1.5), moved smoothly like
 `move_to`. `command.max_effort` > 0 sets the gripper servo's torque limit (1-1000, `T:107`; the
 firmware boots with 300). Stopping more than `gripper_tolerance` (0.05 rad) short of the target,
-e.g. on an object, is reported as `stalled` and still succeeds.
+e.g. on an object, is reported as `stalled` and still succeeds. To grip: close (position 0) with the
+`max_effort` you want, then open to the tool's open position. Refused until the gripper is homed.
+
+### Gripper homing (2026-12-22)
+
+The tool's zero is found by stalling, not by the servo's stored middle position:
+
+1. the gripper's torque limit is set to the tool's homing `torque` (150)
+2. it closes at `speed` (0.3 rad/s) until it moves less than `stall_steps` (3) servo steps in `stall_time` (0.4 s)
+3. that position becomes URDF 0 (closed) for this run of the driver; the gripper is told to stay there
+4. the torque limit goes back to `run_torque` (300) and the gripper opens to the tool's `open` position
+
+It runs when the driver starts with `enable_commands` (once feedback arrives) and on
+`ros2 service call /roarm/home_gripper std_srvs/srv/Trigger`, e.g. after changing jaws. Until it has succeeded,
+anything that moves the gripper is refused. It fails, and holds the gripper where it is, if the gripper
+reaches the firmware's clamp (servo steps 700-3396) without stalling: the closing direction (`sign`) is wrong,
+or the servo's middle position is far from closed. Calibrating the gripper (`/roarm/calibrate`) needs a new homing.
+
+The settings are per tool, under `end_effectors` in `roarm_driver/config/roarm_m3_custom.yaml`, chosen by
+the `end_effector` launch argument. `gripper` there replaces the gripper joint's `sign`, `min` and `max`.
+The firmware no longer moves the gripper at power-on, in homing (`T:100`) or with all torque off (`T:210`).
 
 ### MoveIt: `roarm_moveit_config`
 
@@ -276,18 +331,60 @@ Changing tools means restarting the driver launch and move_group (and RViz) with
 - Every tool has a joint called `gripper`, so the SRDF's `gripper` group, `moveit_controllers.yaml` and
   the driver's joint map work for either. For the rail gripper it's the pinion's angle: 0 closed
   (fingertips touching), 1.25 rad = 30 mm open, 12 mm of jaw travel per radian. The jaws are mimic
-  joints of it (`rail_gripper_right_jaw`, `rail_gripper_left_jaw`). Mapping the servo's angle to this
-  is left to the driver's joint map, which hasn't been changed.
+  joints of it (`rail_gripper_right_jaw`, `rail_gripper_left_jaw`). Its zero comes from stall homing;
+  it closes as the servo angle falls (`sign: 1.0` under `end_effectors.rail_gripper`, found on the arm 2026-12-22).
 - The SRDF is `config/roarm_m3_custom.srdf.xacro` with each tool's poses and collision pairs in
   `config/end_effectors/<tool>.srdf.xacro`. The rail gripper's pairs came from `collisions_updater`
   (60000 states). Rerunning it for `roarm_hand` gave the same pairs as before.
 - The rail gripper meshes are the Alibre assembly with the jaws closed, the body at the bottom of its
   spring travel. Collision meshes are convex hulls of each part.
 - To add a tool: a new `urdf/end_effectors/<name>.xacro` defining the macro `end_effector` (links off
-  `tool_flange` and a `gripper` joint) and a `config/end_effectors/<name>.srdf.xacro` defining
-  `end_effector_states` and `end_effector_collisions`.
+  `tool_flange` and a `gripper` joint), a `config/end_effectors/<name>.srdf.xacro` defining
+  `end_effector_states` and `end_effector_collisions`, and an entry under `end_effectors` in
+  `roarm_driver/config/roarm_m3_custom.yaml` (gripper limits and homing). Its servo must be ID 17.
 - `roarm_m3_custom.urdf` and `roarm_m3_custom.srdf` are kept but no longer used by the launch files.
 - `push_urdf.py` needs a plain URDF: `xacro roarm_m3_custom.urdf.xacro end_effector:=rail_gripper > /tmp/arm.urdf`.
+
+### HID controller: `roarm_teleop` (2026-12-22)
+
+The FranksWorkshop controller (USB `1c40:04d9`, `/dev/input/js0`): two sprung 3-axis sticks with a button on
+top, a slider, 3 push buttons with LEDs, a toggle switch, an LED and an e-stop. Start it with
+`./start_arm.sh --teleop`, which also starts MoveIt Servo for Cartesian mode. Settings:
+`roarm_driver/config/teleop.yaml`.
+
+- **Each stick moves the arm only while the button on its top is held.** Let go and its joints brake.
+  Unplugging the controller or stopping the node stops the arm too.
+- **Joint mode** (the default), speed proportional to deflection: left stick left/right = base, up/down =
+  shoulder, twist = elbow; right stick twist = elbow roll, up/down = wrist, left/right = wrist roll.
+- **Cartesian mode** (MoveIt Servo): the left stick moves the hand in the base frame (up/down = forward/back,
+  left/right, twist = up/down); the right stick turns it about its own axes (twist = roll about the tool
+  axis, up/down = pitch about the wrist hinge, left/right = the third axis). It turns about `hand_link` (the
+  wrist-roll output), not the fingertips. Cartesian mode doesn't work with the wrist straight (wrist 0, as in
+  the home pose): there the elbow-roll and wrist-roll axes line up and Servo stops. Bend the wrist in joint mode first.
+- **Push buttons** (the three on the left, top to bottom): **Home** moves to the home pose (only while a
+  stick button is held; its LED stays lit until the move ends); **Joint** selects joint mode (the start-up
+  mode); **World** selects Cartesian mode. The selected mode's button is lit.
+- **Toggle switch** = speed: off slow (25%), on fast. The controller gives it the same HID usage as the Joint
+  button, so the kernel drops it: `roarm_teleop` reads it from the raw HID report (bit 76). The e-stop sends
+  nothing (it should cut servo power in hardware).
+- **Bicolour LED:** red while teleop runs but the driver isn't up, green when it is (joint states arriving and
+  `move_to` available); off when teleop stops. LEDs and the toggle switch need write access to the
+  controller's hidraw node: `setup/99-franksworkshop-hid.rules`. The descriptor names each control (USB
+  string descriptors: JointLED, WorldLED, HomeLED, MachineOn, GripperTip and so on).
+- **Slider = gripper,** once it has been moved after start-up: at the bottom it opens to the tool's open
+  position; above 25% it closes, with the torque limit rising from 50 to 1000 at the top.
+- Directions (`sign` in `teleop.yaml`) are not yet checked on the arm.
+- The node reads the device directly (not `joy_node`), so axis and button numbers are the kernel's. It
+  publishes `/joy` for recording and `/roarm/teleop_state`.
+- Driver side, `/roarm/jog` (`sensor_msgs/JointState`, speeds in `velocity`): streamed like `move_to`. Speed
+  changes are limited to `jog_accel` (2 rad/s²), scaling all joints together so a Cartesian jog stays on its
+  line. Each joint is capped at its `max_speed`, stopped at joint limits, and braked to a stop when messages stop for
+  `jog_timeout` (0.2 s). Refused while joints are limp or the gripper is homing. Anything else that moves the arm takes over.
+- Servo (`roarm_moveit_config/config/servo.yaml`, `launch/servo.launch.py`) takes twists on
+  `/servo_node/delta_twist_cmds` and outputs joint speeds on `/roarm/servo_velocities`, which `roarm_teleop`
+  forwards to `/roarm/jog`; Servo moves nothing itself. It uses the KDL IK solver: with `move_group`'s pick_ik
+  (1 mm tolerance) jogs curved off their line, and Servo has no IK-free mode. Its singularity thresholds are
+  50 and 100, not the defaults 17 and 30: this arm is small, so its ordinary poses already score 22-38.
 
 ### Lichtblick / Foxglove
 

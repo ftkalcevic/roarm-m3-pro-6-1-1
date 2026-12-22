@@ -18,5 +18,6 @@ setup(
     maintainer='frankt',
     description='Serial driver for the Waveshare RoArm-M3',
     license='MIT',
-    entry_points={'console_scripts': ['driver = roarm_driver.driver_node:main']},
+    entry_points={'console_scripts': ['driver = roarm_driver.driver_node:main',
+                                  'teleop = roarm_driver.teleop_node:main']},
 )

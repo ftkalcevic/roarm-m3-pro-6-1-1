@@ -7,6 +7,11 @@ Publishes:
                                                   for a Table panel on /roarm/joint_table.joints; table_rate Hz)
 Subscribes (only when the enable_commands parameter is true):
   /roarm/joint_command   sensor_msgs/JointState  (target positions by URDF joint name; joints not named hold their position)
+  /roarm/jog             sensor_msgs/JointState  (speeds in rad/s in `velocity`, by joint name, for joysticks: streamed
+      like move_to, speed changes limited to jog_accel, capped at each joint's max_speed, stopped at joint limits.
+      Send it continuously (e.g. 30 Hz): after jog_timeout without one the speeds count as 0 and the arm brakes.
+      Each message replaces the last: joints it doesn't name are asked for 0. Anything else that moves the arm
+      takes over.)
 Services (only when enable_commands is true):
   /roarm/set_torque      roarm_msgs/SetTorque       (make joints limp / hold, without moving; firmware T:211)
   /roarm/calibrate       roarm_msgs/CalibrateJoint  (store a limp joint's current position as `angle` (default 0); firmware T:213)
@@ -14,7 +19,14 @@ Services (only when enable_commands is true):
   /roarm/servo_register  roarm_msgs/ServoRegister   (read/write gain and dead-band registers; firmware T:214)
   /roarm/move_to         roarm_msgs/MoveTo          (smooth coordinated move: streamed minimum-jerk path, then
                                                      up to max_corrections short moves to take out sag)
+  /roarm/home_gripper    std_srvs/Trigger           (stall homing of the gripper; see below)
   Joint commands are refused while any joint is limp.
+
+Gripper homing: the tool on the quick release (the end_effector parameter, an entry under end_effectors in the joint
+map) says how its gripper is homed. The gripper closes at a low torque limit until it stalls; that position becomes
+URDF 0 (closed) for this run of the driver, the torque limit goes back to run_torque and the gripper opens to the
+tool's open position. It runs once the arm's feedback arrives (on_start) and on /roarm/home_gripper. Until it has
+succeeded, gripper commands are refused. The firmware leaves the gripper where it is at power-on.
 Actions (with enable_commands):
   /arm_controller/follow_joint_trajectory  control_msgs/FollowJointTrajectory  (for MoveIt etc.: the trajectory is
       splined through its waypoints and streamed like move_to, with the same sag tracking and corrections;
@@ -51,6 +63,7 @@ from control_msgs.action import FollowJointTrajectory, GripperCommand
 from trajectory_msgs.msg import JointTrajectoryPoint
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
+from std_srvs.srv import Trigger
 
 from roarm_msgs.msg import JointRow, JointTable
 from roarm_msgs.srv import CalibrateJoint, MoveTo, ServoRegister, SetGains, SetTorque
@@ -59,6 +72,27 @@ from .motion import MinJerkPlan, SplinePlan, minjerk
 
 STEP_RAD = 2 * math.pi / 4096     # one servo step
 MAX_SPEED_CEILING = 4.0           # rad/s; the arm is rated 40 rpm (4.2 rad/s) with no load
+# The firmware clamps gripper targets to servo steps 700-3396 (RoArmM3_handJointCtrlRad): in firmware radians,
+FW_HAND_MIN = 700 * STEP_RAD
+FW_HAND_MAX = 3396 * STEP_RAD
+
+
+class GripperHoming:
+    """A tool's stall-homing settings (the home entry of an end_effectors tool in the joint map)."""
+    def __init__(self, tool, d):
+        self.torque = int(d.get('torque', 150))
+        self.speed = float(d.get('speed', 0.3))
+        self.stall_time = float(d.get('stall_time', 0.4))
+        self.stall_steps = int(d.get('stall_steps', 3))
+        self.open = None if d.get('open') is None else float(d['open'])
+        self.run_torque = int(d.get('run_torque', 300))
+        self.on_start = bool(d.get('on_start', True))
+        if not 50 <= self.torque <= 1000 or not 50 <= self.run_torque <= 1000:
+            raise ValueError(f'end_effectors.{tool}.home: torque and run_torque must be 50-1000')
+        if not 0.0 < self.speed <= 1.0:
+            raise ValueError(f'end_effectors.{tool}.home: speed must be over 0 and at most 1 rad/s')
+        if not 0.1 <= self.stall_time <= 2.0 or not 1 <= self.stall_steps <= 50:
+            raise ValueError(f'end_effectors.{tool}.home: stall_time must be 0.1-2 s and stall_steps 1-50')
 
 
 class Joint:
@@ -121,6 +155,9 @@ class RoArmDriver(Node):
         self.declare_parameter('track_delay', 0.05)       # s; compare the arm with the plan this long ago (feedback delay)
         self.declare_parameter('track_fade_speed', 0.05)  # rad/s; tracking fades out below this planned joint speed
         self.declare_parameter('stop_time', 0.3)          # s; a cancelled or replaced move brakes smoothly over this
+        # jog (/roarm/jog)
+        self.declare_parameter('jog_timeout', 0.2)        # s without a jog message before the jog speeds count as 0
+        self.declare_parameter('jog_accel', 2.0)          # rad/s^2; how fast jog speeds change (start, stop, reverse)
         self.declare_parameter('init_tolerance', 0.07)
         self.declare_parameter('trajectory_action', 'arm_controller/follow_joint_trajectory')
         self.declare_parameter('trajectory_start_tolerance', 0.1)   # rad; a t=0 point must be this near the arm
@@ -134,12 +171,41 @@ class RoArmDriver(Node):
         self.declare_parameter('servo_p', 32)             # firmware boots at 16; 32 halves sag and the friction band (tested 2026-12-11)
         self.declare_parameter('servo_i_joints', ['base_rotate', 'shoulder_rotate', 'elbow_rotate'])
 
+        self.declare_parameter('end_effector', '')        # tool on the quick release: an entry of end_effectors in the joint map
+
         path = self.get_parameter('joint_map').value
         if not path:
             raise RuntimeError('joint_map parameter (path to a joint YAML) is required')
         with open(path) as f:
-            self.joints = [Joint(d) for d in yaml.safe_load(f)['joints']]
+            jmap = yaml.safe_load(f)
+        joint_dicts = [dict(d) for d in jmap['joints']]
+        # The tool's gripper settings replace the gripper joint's, and say how it is homed.
+        tools = jmap.get('end_effectors') or {}
+        tool = self.get_parameter('end_effector').value
+        grip_name = self.get_parameter('gripper_joint').value
+        self.home_cfg = None
+        if tool:
+            if tool not in tools:
+                raise RuntimeError(f'end_effector {tool!r} is not in {path} (end_effectors: {sorted(tools)})')
+            for d in joint_dicts:
+                if d['name'] == grip_name:
+                    d.update(tools[tool].get('gripper') or {})
+            if tools[tool].get('home'):
+                self.home_cfg = GripperHoming(tool, tools[tool]['home'])
+        elif tools:
+            self.get_logger().warn(f'no end_effector given; gripper settings from the joint list, no homing '
+                                   f'(tools in the joint map: {sorted(tools)})')
+        self.tool = tool
+        self.joints = [Joint(d) for d in joint_dicts]
         self.by_name = {j.name: j for j in self.joints}
+        if self.home_cfg and grip_name not in self.by_name:
+            raise RuntimeError(f'gripper homing needs the gripper joint {grip_name!r} in the joint map')
+        grip = self.by_name.get(grip_name)
+        self.grip_max_cfg = grip.max if grip else None      # j.max may be lowered after homing (firmware clamp)
+        self.gripper_homed = self.home_cfg is None          # tools without homing use the joint map's offset
+        self.home_pending = False                           # start homing when the arm is ready
+        self.homing = False
+        self.home_lock = threading.Lock()
 
         self.speed = int(self.get_parameter('speed').value)
         self.acc = int(self.get_parameter('acc').value)
@@ -159,6 +225,7 @@ class RoArmDriver(Node):
         self.enable_commands = bool(self.get_parameter('enable_commands').value)
         if self.enable_commands:
             self.create_subscription(JointState, 'roarm/joint_command', self.on_command, 10)
+            self.create_subscription(JointState, 'roarm/jog', self.on_jog, 10)
             self.create_service(SetTorque, 'roarm/set_torque', self.on_set_torque)
             self.create_service(CalibrateJoint, 'roarm/calibrate', self.on_calibrate)
             self.create_service(SetGains, 'roarm/set_gains', self.on_set_gains)
@@ -170,6 +237,10 @@ class RoArmDriver(Node):
                 execute_callback=self.on_traj_execute, goal_callback=self.on_traj_goal,
                 cancel_callback=self.on_traj_cancel, handle_accepted_callback=self.on_traj_accepted,
                 callback_group=ReentrantCallbackGroup())
+            if self.home_cfg:
+                self.create_service(Trigger, 'roarm/home_gripper', self.on_home_gripper,
+                                    callback_group=ReentrantCallbackGroup())
+                self.home_pending = self.home_cfg.on_start
             if self.get_parameter('gripper_joint').value in self.by_name:
                 self.grip_server = ActionServer(
                     self, GripperCommand, self.get_parameter('gripper_action').value,
@@ -226,6 +297,14 @@ class RoArmDriver(Node):
         self.track_delay = float(gp('track_delay').value)
         self.track_fade = float(gp('track_fade_speed').value)
         self.stop_time = float(gp('stop_time').value)
+        self.jog_timeout = float(gp('jog_timeout').value)
+        self.jog_accel = float(gp('jog_accel').value)
+        if not 0.05 <= self.jog_timeout <= 2.0 or not 0.1 <= self.jog_accel <= 20.0:
+            raise RuntimeError('need jog_timeout 0.05-2 s and jog_accel 0.1-20 rad/s^2')
+        self.jog_lock = threading.Lock()
+        self.jog_want = {}            # joint name -> asked speed, rad/s (latest /roarm/jog)
+        self.jog_time = 0.0           # when it arrived
+        self.jog_running = False
 
         # Per joint: commanded minus intended position left by the last move_to (its sag correction). The next
         # move starts from there and plans in intended positions. Cleared by anything else that commands.
@@ -281,6 +360,11 @@ class RoArmDriver(Node):
                     self.stop_move('ESP32 rebooted', soft=False)
                     self.move_offset = {}
                     self.gains_pending = self.enable_commands and self.servo_i >= 0
+                    self.gripper_torque = None     # the firmware boots with 300
+                    if self.homing:
+                        self.home_pending = True   # interrupted: start again when the arm is back
+                    # A finished homing stays valid: the servo keeps its position, and the firmware leaves the
+                    # gripper where it is when it boots.
                 continue
             try:
                 d = json.loads(line)
@@ -305,6 +389,9 @@ class RoArmDriver(Node):
             self.write({'T': 105})
         elif self.gains_pending:
             self.apply_servo_gains()
+        elif self.home_pending and not self.homing and not self.motion_active and self.ready_to_move() is None:
+            self.home_pending = False
+            threading.Thread(target=self.home_gripper, args=('driver start',), daemon=True).start()
 
     def apply_servo_gains(self):
         self.gains_pending = False
@@ -402,6 +489,9 @@ class RoArmDriver(Node):
             return None
         if self.limp:
             self.get_logger().warn(f'joints are limp {sorted(self.limp)}; turn torque on before commanding')
+            return None
+        if self.gripper_joint in targets and not self.gripper_homed:
+            self.get_logger().warn(f'command names the gripper: {self.unhomed_why()}')
             return None
         unknown = [n for n in targets if n not in self.by_name]
         if unknown:
@@ -534,13 +624,19 @@ class RoArmDriver(Node):
         if gen == self.move_gen:
             self.motion_active = False
 
-    def ready_to_move(self):
-        """None if motion is allowed now, else why not."""
+    def ready_to_move(self, names=()):
+        """None if motion is allowed now (of the joints in names), else why not."""
         if not self.last_fw or time.monotonic() - self.last_fb_time > 1.0:
             return 'no recent feedback'
         if self.limp:
             return f'joints are limp {sorted(self.limp)}; turn torque on first'
+        if self.gripper_joint in names and not self.gripper_homed:
+            return self.unhomed_why()
         return None
+
+    def unhomed_why(self):
+        return ('gripper is being homed' if self.homing else
+                'gripper not homed (its zero is unknown); call /roarm/home_gripper')
 
     def on_move_to(self, req, resp):
         resp.success = False
@@ -551,7 +647,7 @@ class RoArmDriver(Node):
         if bad:
             resp.message = f'unknown joints or joints without a command key: {bad}'
             return resp
-        why = self.ready_to_move()
+        why = self.ready_to_move(req.joints)
         if why:
             resp.message = why
             return resp
@@ -734,6 +830,107 @@ class RoArmDriver(Node):
         self.get_logger().info(f'{label} done in {secs:.2f} s, {corrections} corrections, errors {errs}')
         return {'state': 'done', 'error': err, 'corrections': corrections, 'seconds': secs}
 
+    # ---- jog (/roarm/jog: joystick speeds) ----
+    def on_jog(self, msg):
+        if len(msg.velocity) != len(msg.name):
+            self.get_logger().warn('jog: name and velocity must be the same length', throttle_duration_sec=5.0)
+            return
+        want = {}
+        for n, v in zip(msg.name, msg.velocity):
+            j = self.by_name.get(n)
+            if j is None or not j.cmd or not math.isfinite(v):
+                self.get_logger().warn(f'jog: ignoring {n} (unknown, no command key or not a number)',
+                                       throttle_duration_sec=5.0)
+                continue
+            if v != 0.0:
+                want[n] = float(v)
+        with self.jog_lock:
+            self.jog_want = want
+            self.jog_time = time.monotonic()
+            start = bool(want) and not self.jog_running
+            if start:
+                why = 'gripper is being homed' if self.homing else self.ready_to_move(list(want))
+                if why:
+                    self.get_logger().warn(f'jog refused: {why}', throttle_duration_sec=2.0)
+                    return
+                self.jog_running = True
+        if start:
+            threading.Thread(target=self.jog_loop, daemon=True).start()
+
+    def jog_loop(self):
+        """Stream jog speeds until they have all been 0 for a moment. Each tick every jogged joint's speed moves
+        towards the asked speed by at most jog_accel * dt, and its commanded position moves by speed * dt."""
+        gen = self.start_motion('jog')
+        self.stream_idle.clear()
+        period = 1.0 / self.stream_rate
+        pos, vel = {}, {}             # jogged joints: commanded position (URDF), current speed
+        idle_since = None
+        self.move_offset = {}
+        self.publish_move(state='jogging')
+        try:
+            t_next = time.monotonic()
+            while True:
+                if gen != self.move_gen:
+                    if self.stop_soft and pos:
+                        self.brake(pos, vel)
+                    return
+                if time.monotonic() - self.last_fb_time > 0.5:
+                    self.get_logger().error('feedback stopped while jogging; stopping')
+                    self.publish_move(state='stopped', reason='feedback stopped')
+                    return
+                with self.jog_lock:
+                    fresh = time.monotonic() - self.jog_time <= self.jog_timeout
+                    want = dict(self.jog_want) if fresh else {}
+                for n in want:
+                    if n not in pos:
+                        if self.ready_to_move([n]):
+                            continue      # e.g. the gripper while it isn't homed
+                        pos[n] = self.commanded(self.by_name[n])
+                        vel[n] = 0.0
+                # Speed caps and the acceleration limit scale all joints together, so the speeds keep their
+                # proportions (a Cartesian jog from MoveIt Servo stays on its line while it speeds up or brakes).
+                vmax = {n: min(self.by_name[n].max_speed or self.max_joint_speed, self.servo_speed_limit())
+                        for n in pos}
+                s = min([1.0] + [vmax[n] / abs(v) for n, v in want.items() if n in pos and v])
+                target = {n: want.get(n, 0.0) * s for n in pos}
+                worst = max([abs(target[n] - vel[n]) for n in pos] + [0.0])
+                k = min(1.0, self.jog_accel * period / worst) if worst > 0 else 1.0
+                for n in pos:
+                    j = self.by_name[n]
+                    vel[n] += (target[n] - vel[n]) * k
+                    p = pos[n] + vel[n] * period
+                    if not j.min <= p <= j.max:
+                        p, vel[n] = min(max(p, j.min), j.max), 0.0
+                    pos[n] = p
+                moving = any(abs(v) > 1e-9 for v in vel.values())
+                if moving or want:
+                    idle_since = None
+                    cmd = self.build_command(pos, quiet=True)
+                    if cmd is None:
+                        self.publish_move(state='stopped', reason='jog command refused (see log)')
+                        return
+                    cmd['T'] = self.stream_t
+                    cmd['spd'] = self.stream_cap(max([abs(v) for v in vel.values()] + [0.0]))
+                    cmd['acc'] = self.stream_acc
+                    self.write(cmd)
+                else:
+                    idle_since = idle_since or time.monotonic()
+                    if time.monotonic() - idle_since > 0.5:
+                        self.publish_move(state='done', what='jog',
+                                          position={n: round(p, 4) for n, p in pos.items()})
+                        return
+                t_next += period
+                delay = t_next - time.monotonic()
+                if delay > 0:
+                    time.sleep(delay)
+                else:
+                    t_next = time.monotonic()
+        finally:
+            self.stream_idle.set()
+            self.end_motion(gen)
+            with self.jog_lock:
+                self.jog_running = False
+
     # ---- FollowJointTrajectory action (for MoveIt and other ROS tools) ----
     def on_traj_goal(self, goal):
         return GoalResponse.ACCEPT    # checked in execute, which can return a proper error code
@@ -766,7 +963,7 @@ class RoArmDriver(Node):
         bad = [n for n in names if n not in self.by_name or not self.by_name[n].cmd]
         if bad or len(set(names)) != len(names):
             return self.traj_fail(goal_handle, R.INVALID_JOINTS, f'unknown, duplicate or uncommandable joints: {bad or names}')
-        why = self.ready_to_move()
+        why = self.ready_to_move(names)
         if why:
             return self.traj_fail(goal_handle, R.INVALID_GOAL, why)
         # waypoints
@@ -878,7 +1075,7 @@ class RoArmDriver(Node):
         Res = GripperCommand.Result
         j = self.by_name[self.gripper_joint]
         cmd = goal_handle.request.command
-        why = self.ready_to_move()
+        why = self.ready_to_move([j.name])
         if why:
             self.get_logger().warn(f'gripper command refused: {why}')
             goal_handle.abort()
@@ -922,6 +1119,123 @@ class RoArmDriver(Node):
         self.get_logger().info(f'gripper at {pos:.3f} rad (target {target:.3f}): '
                                + ('reached' if reached else f'stalled, holding (load {effort:.0f})'))
         return out
+
+    # ---- gripper stall homing ----
+    def on_home_gripper(self, req, resp):
+        self.home_pending = False
+        resp.success, resp.message = self.home_gripper('/roarm/home_gripper')
+        return resp
+
+    def home_gripper(self, why):
+        """Close the gripper at the homing torque limit until it stalls, make that URDF 0 (closed), restore
+        run_torque and open to the tool's open position. Until it succeeds, gripper commands are refused.
+        Returns (success, message)."""
+        if not self.home_lock.acquire(blocking=False):
+            return False, 'gripper homing is already running'
+        try:
+            why_not = self.ready_to_move()
+            if why_not:
+                self.get_logger().error(f'gripper homing ({why}) not started: {why_not}')
+                return False, why_not
+            self.homing = True
+            self.gripper_homed = False
+            gen = self.start_motion(f'gripper homing ({why})')
+            try:
+                ok, msg = self._home_close(gen, why)
+                if ok and self.home_cfg.open is not None:
+                    j = self.by_name[self.gripper_joint]
+                    target = min(max(self.home_cfg.open, j.min), j.max)
+                    res = self.execute_plan(gen, MinJerkPlan({j.name: 0.0}, {j.name: target},
+                                                             self.plan_duration([target])), {}, label='gripper open')
+                    if res['state'] == 'done':
+                        msg += f'; opened to {self.measured(j):.3f} rad'
+                    else:
+                        msg += '; opening was stopped by another command'
+            finally:
+                self.end_motion(gen)
+                self.homing = False
+            # (one call per severity: rclpy refuses a call site whose severity changes between calls)
+            if ok:
+                self.get_logger().warn(msg)
+            else:
+                self.get_logger().error(msg)
+            return ok, msg
+        finally:
+            self.home_lock.release()
+
+    def _home_close(self, gen, why):
+        """The closing part of home_gripper. Returns (success, message)."""
+        h = self.home_cfg
+        j = self.by_name[self.gripper_joint]
+        spd = max(1, round(h.speed / STEP_RAD))
+        self.stream_idle.clear()      # a command that stops homing waits until the gripper is held
+
+        def hold(reason):
+            # aim where it is (not on into whatever it is pushing against), and leave the zero unknown
+            fw = float(self.last_fw[j.fb])
+            self.write({'T': 101, 'joint': int(j.fw_joint), 'rad': round(fw, 4), 'spd': spd, 'acc': self.acc})
+            self.targets[j.cmd] = round(fw, 4)
+            self.write({'T': 107, 'tor': h.run_torque})
+            self.gripper_torque = h.run_torque
+            self.publish_move(state='stopped', what='gripper homing', reason=reason)
+            return False, f'gripper homing ({why}) failed, holding where it is: {reason}'
+
+        try:
+            self.write({'T': 107, 'tor': h.torque})
+            self.gripper_torque = h.torque
+            time.sleep(0.1)
+            fw0 = float(self.last_fw[j.fb])
+            # Closing is towards URDF min. Aim at the firmware's clamp in that direction: it should stall first.
+            close_dir = -1.0 if j.sign > 0 else 1.0
+            target = (FW_HAND_MAX if close_dir > 0 else FW_HAND_MIN) - close_dir * STEP_RAD
+            travel = (target - fw0) * close_dir
+            if travel <= 3 * STEP_RAD:
+                return hold('already at the firmware clamp (servo steps 700-3396) in the closing direction; '
+                            'calibrate the servo middle with the jaws near closed')
+            timeout = 1.5 * travel / h.speed + 3.0
+            self.publish_move(state='homing gripper', torque=h.torque, speed=h.speed)
+            self.get_logger().info(f'gripper homing ({why}): closing at torque {h.torque}, {h.speed} rad/s')
+            self.write({'T': 101, 'joint': int(j.fw_joint), 'rad': round(target, 4), 'spd': spd, 'acc': self.acc})
+            self.targets[j.cmd] = round(target, 4)
+            t0 = time.monotonic()
+            hist = []
+            while True:
+                time.sleep(0.02)
+                if gen != self.move_gen:
+                    return hold('stopped by another command or an ESP32 reboot')
+                now = time.monotonic()
+                if now - self.last_fb_time > 0.5:
+                    return hold('feedback stopped')
+                fw = float(self.last_fw[j.fb])
+                hist = [(t, x) for t, x in hist if now - t <= h.stall_time] + [(now, fw)]
+                if abs(fw - target) <= 3 * STEP_RAD:
+                    return hold('reached the firmware clamp without stalling (wrong closing direction, '
+                                'or the servo middle is far from closed)')
+                xs = [x for _, x in hist]
+                if now - t0 >= h.stall_time + 0.3 and max(xs) - min(xs) <= h.stall_steps * STEP_RAD:
+                    break      # (the first 0.3 s are for it to start moving)
+                if now - t0 > timeout:
+                    return hold(f'did not stall within {timeout:.1f} s')
+            # Stalled: stop pushing, and make this URDF 0.
+            self.write({'T': 101, 'joint': int(j.fw_joint), 'rad': round(fw, 4), 'spd': spd, 'acc': self.acc})
+            self.targets[j.cmd] = round(fw, 4)
+            j.offset = -j.sign * fw
+            self.move_offset.pop(j.name, None)
+            # The firmware clamp may stop the gripper short of the tool's max.
+            reach = max(j.to_urdf(FW_HAND_MIN), j.to_urdf(FW_HAND_MAX))
+            j.max = min(self.grip_max_cfg, reach)
+            if j.max < self.grip_max_cfg:
+                self.get_logger().warn(f'the firmware clamp limits the gripper to {j.max:.3f} rad (tool max '
+                                       f'{self.grip_max_cfg}); calibrate the servo middle with the jaws near closed')
+            self.write({'T': 107, 'tor': h.run_torque})
+            self.gripper_torque = h.run_torque
+            self.gripper_homed = True
+            moved = abs(fw - fw0)
+            return True, (f'gripper homed ({why}): stalled after {moved:.3f} rad ({moved / STEP_RAD:.0f} steps) at '
+                          f'firmware {fw:.4f} rad = URDF 0, load {self.last_fw.get(j.load, "?")}; '
+                          f'torque limit now {h.run_torque}')
+        finally:
+            self.stream_idle.set()
 
     # ---- torque / calibration ----
     def on_set_torque(self, req, resp):
@@ -998,6 +1312,9 @@ class RoArmDriver(Node):
             return resp
         msg = (f'{req.joint} calibrated to {angle:.4f} rad (servos {j.servos}, servo pos {r.get("pos")} '
                f'target {r.get("goal")}); {was}Still limp: set torque on to hold it.')
+        if req.joint == self.gripper_joint and self.home_cfg:
+            self.gripper_homed = False      # the servo's middle moved, so the homed zero is gone
+            msg += ' The gripper needs homing again: /roarm/home_gripper.'
         self.get_logger().warn(msg)
         resp.success = True
         resp.message = msg

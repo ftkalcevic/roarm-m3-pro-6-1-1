@@ -1,0 +1,4 @@
+# FranksWorkshop HID controller (USB 1c40:04d9): let the plugdev group use its hidraw node, for roarm_teleop's
+# LEDs (output report 2) and raw input. Install:
+#   sudo cp setup/99-franksworkshop-hid.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger
+KERNEL=="hidraw*", ATTRS{idVendor}=="1c40", ATTRS{idProduct}=="04d9", MODE="0660", GROUP="plugdev"

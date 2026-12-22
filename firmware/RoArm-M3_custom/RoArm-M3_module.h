@@ -50,7 +50,7 @@ double calculateRadByFeedback(int inputSteps, int jointName) {
     getRad = (inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE) - M_PI;
     break;
   case ELBOW_JOINT:
-    getRad = (inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE) - (M_PI / 2);
+    getRad = (inputSteps - ARM_ELBOW_ZERO_POS) * 2 * M_PI / ARM_SERVO_POS_RANGE;
     break;
   case WRIST_JOINT:
     getRad = (inputSteps * 2 * M_PI / ARM_SERVO_POS_RANGE) - M_PI;
@@ -147,10 +147,12 @@ void Move_to_location()
 
   st.WritePosEx(ELBOW_ROLL_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
 
-  st.WritePosEx(ELBOW_SERVO_ID, ARM_SERVO_MIDDLE_POS+1024, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
-  waitMove2Goal(ELBOW_SERVO_ID, ARM_SERVO_MIDDLE_POS+1024, 80);
+  // elbow at pi (the stock MIDDLE+1024 with the stock zero of 1024)
+  st.WritePosEx(ELBOW_SERVO_ID, calculatePosByRad(M_PI) + ARM_ELBOW_ZERO_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+  waitMove2Goal(ELBOW_SERVO_ID, calculatePosByRad(M_PI) + ARM_ELBOW_ZERO_POS, 80);
 
-  st.WritePosEx(GRIPPER_SERVO_ID, ARM_SERVO_MIDDLE_POS, ARM_SERVO_INIT_SPEED, ARM_SERVO_INIT_ACC);
+  // CUSTOM: the gripper is left where it is. Its zero is found by the ROS driver (stall homing), so a fixed
+  // servo position means nothing here and could drive a tool's jaws into their end stop.
 }
 // ctrl the torque lock of a servo.
 // input the servo ID and command: 1-on : produce torque.
@@ -279,7 +281,8 @@ bool setServosPID(byte InputID, byte InputP) {
 //   1. every servo holds the position it is in, torque on
 //   2. elbow to 0 (forearm straight in line with the upper arm)
 //   3. shoulder and base to 0
-//   4. elbow roll, wrist, wrist roll to 0, gripper closed (its servo middle, M_PI)
+//   4. elbow roll, wrist, wrist roll to 0. The gripper is held where it is (step 1): the ROS driver homes it
+//      by closing it at low torque until it stalls, because the tool on the quick release can change.
 // If a servo in step 2 or 3 stops answering or doesn't arrive, homing stops and the arm holds where it is.
 // Unlike the stock code, SHOULDER_DRIVEN_SERVO is not released and re-zeroed here: both shoulder servos
 // keep their stored calibration (set with T:213).
@@ -369,12 +372,11 @@ void RoArmM3_moveInit() {
   if(!homeWait(BASE_SERVO_ID, goalPos[0])){homeAbort("base didn't reach 0");return;}
   delay(300);
 
-  // 4. the rest. The gripper isn't waited for: it may be holding something.
+  // 4. the rest. The gripper stays where step 1 holds it (see above).
   homeMove(ELBOW_ROLL_JOINT, 0);
   ELBOW_ROLL_JOINT_ANG = 0;
   homeMove(WRIST_JOINT, 0);
   homeMove(ROLL_JOINT, 0);
-  homeMove(EOAT_JOINT, M_PI);
   if(!homeWait(ELBOW_ROLL_SERVO_ID, goalPos[7])){Serial.println("Homing: elbow roll didn't reach 0");}
   if(!homeWait(WRIST_SERVO_ID, goalPos[4])){Serial.println("Homing: wrist didn't reach 0");}
   if(!homeWait(ROLL_SERVO_ID, goalPos[5])){Serial.println("Homing: wrist roll didn't reach 0");}
@@ -441,8 +443,9 @@ int RoArmM3_shoulderJointCtrlRad(byte returnType, double radInput, u16 speedInpu
 // the accInput(u8) is the acceleration of the servo movement.
 // angleInput increase, it moves down.
 int RoArmM3_elbowJointCtrlRad(byte returnType, double radInput, u16 speedInput, u8 accInput) {
-  s16 computePos = calculatePosByRad(radInput) + 1024;
-  goalPos[3] = constrain(computePos, 1024, 3071);
+  // CUSTOM: -pi/2..pi about ARM_ELBOW_ZERO_POS (stock: 0..pi, steps 1024..3071)
+  radInput = constrain(radInput, ARM_ELBOW_MIN_RAD, ARM_ELBOW_MAX_RAD);
+  goalPos[3] = calculatePosByRad(radInput) + ARM_ELBOW_ZERO_POS;
 
   if(returnType){
     st.WritePosEx(ELBOW_SERVO_ID, goalPos[3], speedInput, accInput);
@@ -1671,4 +1674,4 @@ void constantHandle() {
     RoArmM3_goalPosMove();
     RoArmM3_lastPosUpdate();
   }
-}
+}

@@ -4,10 +4,10 @@
 default_velocity_scaling_factor: 0.5
 default_acceleration_scaling_factor: 0.5
 joint_limits:
-  base_rotate:     {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0}
-  shoulder_rotate: {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0}
-  elbow_rotate:    {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0}
-  elbow_roll:      {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0}
-  wrist_rotate:    {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0}
-  wrist_roll:      {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0}
-  gripper:         {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0}
+  base_rotate:     {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0, has_jerk_limits: false}
+  shoulder_rotate: {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0, has_jerk_limits: false}
+  elbow_rotate:    {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0, has_jerk_limits: false}
+  elbow_roll:      {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0, has_jerk_limits: false}
+  wrist_rotate:    {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0, has_jerk_limits: false}
+  wrist_roll:      {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0, has_jerk_limits: false}
+  gripper:         {has_velocity_limits: true, max_velocity: 0.7, has_acceleration_limits: true, max_acceleration: 1.0, has_jerk_limits: false}

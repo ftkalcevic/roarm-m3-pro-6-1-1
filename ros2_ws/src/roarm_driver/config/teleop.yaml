@@ -1,0 +1,82 @@
+# roarm_teleop: the FranksWorkshop HID controller (USB 1c40:04d9) driving the arm. Read by teleop_node.
+# Controls mapped 2026-12-22 from /dev/input/js0 (numbers are the joystick API's axis and button numbers).
+device: /dev/input/by-id/usb-FranksWorkshop_Generic_HID_Device_2-joystick
+rate: 30.0                  # Hz: /roarm/jog while enabled, and /joy
+
+# Sticks: each moves the arm only while the button on its top is held (stick_enable: hold), or between presses
+# (toggle). Button numbers are the kernel's; names are from the controller's report descriptor.
+sticks:
+  left:  {button: 2}        # XYZButton
+  right: {button: 3}        # RxRyRzButton
+stick_enable: hold
+home_button: 5              # Home (top push button): move_to the home pose; only while a stick button is held
+joint_button: 0             # Joint (middle): joint mode (the start-up mode)
+world_button: 1             # World (bottom): Cartesian mode
+# The toggle switch ("GripperTip" in the descriptor) reuses the Joint button's usage, so the kernel drops it: it is
+# read from the raw report instead (bit 76: after 6 axes x 10 bits, 6 buttons and the 10-bit slider). On = fast.
+speed_switch: {report_id: 1, report_bit: 76}
+slow_scale: 0.25            # fraction of each mapping's speed
+fast_scale: 1.0
+
+# Axis calibration: raw -32767..32767 -> -1..1, each side scaled separately from center to min / max,
+# then the dead zone (fraction) taken out, then expo (1 = linear; 2 = finer near the centre).
+axes:
+  0: {center: 0,    min: -32767, max: 32767, deadzone: 0.08}   # left stick left/right (right +)
+  1: {center: 2100, min: -22300, max: 32767, deadzone: 0.12}   # left stick up/down (up +); off-centre, short travel down
+  2: {center: 0,    min: -32767, max: 32767, deadzone: 0.10}   # left stick twist
+  3: {center: 0,    min: -32767, max: 32767, deadzone: 0.08}   # right stick left/right (right +)
+  4: {center: 0,    min: -32767, max: 32767, deadzone: 0.08}   # right stick up/down (up +)
+  5: {center: 0,    min: -32767, max: 32767, deadzone: 0.10}   # right stick twist
+expo: 1.5
+
+# Joint mode: stick axis -> joint speed. speed = rad/s at full deflection (fast); the driver also caps each joint
+# at its max_speed. sign flips the direction. stick: which stick's button enables it. Signs not yet checked on the arm.
+joint_mode:
+  - {stick: left , axis: 0, joint: base_rotate,     speed: 0.5, sign: 1.0}
+  - {stick: left , axis: 1, joint: shoulder_rotate, speed: 0.5, sign: 1.0}
+  - {stick: left , axis: 2, joint: elbow_rotate,    speed: 0.5, sign: 1.0}
+  - {stick: right, axis: 5, joint: elbow_roll,      speed: 1.5, sign: 1.0}
+  - {stick: right, axis: 4, joint: wrist_rotate,    speed: 1.0, sign: 1.0}
+  - {stick: right, axis: 3, joint: wrist_roll,      speed: 1.5, sign: 1.0}
+
+# Gripper on the slider (axis 6, not sprung): f = 0 at the bottom, 1 at the top.
+gripper:
+  axis: 6
+  arm_move: 0.05            # ignored after start-up until it moves this far (no surprise grip at start)
+  open_below: 0.05          # f under this: open to the tool's open position (from the driver's joint map)
+  close_above: 0.25         # f over this: close, torque limit from min_effort (here) to max_effort (top)
+  min_effort: 50            # the firmware's minimum torque limit
+  max_effort: 1000
+  open_effort: 300          # torque limit for opening
+  effort_step: 25           # resend while closed when the asked force changes by this much
+  resend_period: 0.3        # s, at most this often
+
+# Cartesian mode (MoveIt Servo: start_arm.sh --teleop starts it). Left stick (its button held) moves hand_link
+# in the base frame; right stick (its button held) turns it about its own axes (z = the tool's approach axis,
+# y = the wrist hinge). speed: m/s or rad/s at full deflection (fast). Signs not yet checked on the arm.
+cartesian_mode:
+  base_frame: base_link
+  tool_frame: hand_link
+  linear:
+    - {stick: left,  axis: 1, component: x, speed: 0.08, sign: 1.0}    # up = away from the base
+    - {stick: left,  axis: 0, component: y, speed: 0.08, sign: -1.0}   # right = -y
+    - {stick: left,  axis: 2, component: z, speed: 0.08, sign: 1.0}    # twist = up / down
+  angular:
+    - {stick: right, axis: 4, component: y, speed: 0.6, sign: 1.0}     # up/down: pitch about the wrist hinge
+    - {stick: right, axis: 3, component: x, speed: 0.6, sign: 1.0}     # left/right
+    - {stick: right, axis: 5, component: z, speed: 0.6, sign: 1.0}     # twist: roll about the tool axis
+  servo_node: /servo_node
+  velocities_topic: /roarm/servo_velocities
+  servo_joints: [base_rotate, shoulder_rotate, elbow_rotate, elbow_roll, wrist_rotate, wrist_roll]
+  velocities_timeout: 0.15   # s; older Servo output is not forwarded
+
+# LEDs: HID output report 2, one byte. Bits 0-2 are the push buttons' LEDs (JointLED, WorldLED, HomeLED in the
+# descriptor); bits 3-4 are the bicolour LED ("MachineOn": 1 red, 2 green). Checked on the controller 2026-12-22.
+leds:
+  hid_id: "0003:00001C40:000004D9"
+  report_id: 2
+  joint: 0                  # bit lit in joint mode
+  world: 1                  # bit lit in Cartesian mode
+  home: 2                   # bit lit while moving to the home pose
+  main: {shift: 3, starting: 1, up: 2}   # red while the driver isn't up, green when it is (feedback and move_to)
+  home_timeout: 15.0        # s; the home LED goes out after this even without a "done"

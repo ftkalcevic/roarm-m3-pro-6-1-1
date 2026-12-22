@@ -293,6 +293,13 @@ double ARM_SHOULDER_LIMIT_MAX_RAD =  M_PI/2;
 
 double ARM_ELBOW_LIMIT_MIN_RAD    = -M_PI/2;
 double ARM_ELBOW_LIMIT_MAX_RAD    =  M_PI/2;
+// CUSTOM: elbow servo step at elbow 0 (forearm in line with the upper arm). Stock is 1024, giving 0..pi in
+// steps 1024..3071; 1636 gives -pi/2..pi in steps 612..3684, clear of the 0/4095 wrap. Measured 2026-12-22: the
+// elbow servo was given its plain calibration (2048) with the elbow at 36.2 deg. Recalibrating the servo
+// (T:213 joint 3) keeps this zero; a plain recalibration elsewhere changes it.
+#define ARM_ELBOW_ZERO_POS 1636
+#define ARM_ELBOW_MIN_RAD (-M_PI/2)
+#define ARM_ELBOW_MAX_RAD M_PI
 
 double ARM_GRIPPER_LIMIT_MIN_RAD  = -M_PI/2;
 double ARM_GRIPPER_LIMIT_MAX_RAD  =  M_PI/2;

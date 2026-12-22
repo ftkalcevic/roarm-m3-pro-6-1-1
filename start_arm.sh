@@ -7,6 +7,7 @@
 #   ./start_arm.sh rviz          on the PC (WSL): RViz with the MotionPlanning panel
 #   --tool=NAME                  the tool on the quick release: roarm_hand (default) or rail_gripper.
 #                                Give the same one on the Jetson and for rviz.
+#   --teleop                     also start roarm_teleop (the HID controller) and MoveIt Servo (its Cartesian mode)
 #
 # Ctrl-C stops everything it started. PORT=/dev/... overrides the serial port.
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -15,15 +16,16 @@ BRIDGE_PORT=8765
 FEEDBACK_TIMEOUT=60
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-usage() { sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-mode=arm; commands=true; ask=true; tool=roarm_hand
+mode=arm; commands=true; ask=true; tool=roarm_hand; teleop=false
 for a in "$@"; do
   case "$a" in
     rviz) mode=rviz ;;
     --read-only) commands=false ;;
     -y|--yes) ask=false ;;
     --tool=*) tool="${a#--tool=}" ;;
+    --teleop) teleop=true ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $a" ;;
   esac
@@ -83,7 +85,7 @@ trap stop EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-start ros2 launch roarm_driver roarm.launch.py port:="$PORT" enable_commands:=$commands end_effector:="$tool"
+start ros2 launch roarm_driver roarm.launch.py port:="$PORT" enable_commands:=$commands end_effector:="$tool" teleop:=$teleop
 driver=${pids[0]}
 
 echo "Waiting for joint feedback from the arm..."
@@ -99,12 +101,14 @@ until timeout 10 ros2 node list --no-daemon --spin-time 2 2>/dev/null | grep -qx
   [ "$(jobs -pr | wc -l)" -eq ${#pids[@]} ] || die "a launch stopped; see the messages above"
   [ $SECONDS -lt 60 ] || die "move_group did not start within 60 s"
 done
+$teleop && start ros2 launch roarm_moveit_config servo.launch.py end_effector:="$tool"   # Cartesian mode
 
 echo
 echo "=================================================================="
 if $commands; then echo " Running. Moves are ENABLED: wait until the arm is still before the first one."
 else echo " Running READ-ONLY: planning works, moves are refused."; fi
 echo " Tool: $tool"
+$teleop && echo " Teleop: hold a stick's top button to move with it; Joint / World buttons pick the mode, toggle switch = fast"
 echo " Lichtblick: open a Foxglove WebSocket connection to"
 ip -4 -o addr show scope global up | awk -v p=$BRIDGE_PORT \
   '$2 !~ /^(docker|br-|veth|l4tbr|usb)/ {sub("/.*","",$4); printf "     ws://%s:%s   (%s)\n", $4, p, $2}'

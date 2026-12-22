@@ -1,0 +1,42 @@
+# MoveIt Servo for the custom RoArm-M3 (Cartesian jogging from roarm_teleop). Started by servo.launch.py.
+# Servo turns a twist (m/s, rad/s) for hand_link into joint speeds; roarm_teleop passes those to the driver as
+# /roarm/jog, so the driver's acceleration limit, joint limits and timeouts apply as in joint jogging.
+moveit_servo:
+  move_group_name: arm
+  command_in_type: speed_units            # twists in m/s and rad/s (roarm_teleop scales the sticks)
+  scale:
+    linear: 0.2                           # only used with command_in_type unitless
+    rotational: 0.8
+    joint: 0.5
+  publish_period: 0.02                    # 50 Hz
+  max_expected_latency: 0.1
+  incoming_command_timeout: 0.15          # roarm_teleop sends at 30 Hz
+  cartesian_command_in_topic: ~/delta_twist_cmds
+  status_topic: ~/status
+  apply_twist_commands_about_ee_frame: true
+
+  # Output: joint speeds for the arm group's joints, in its order (base_rotate .. wrist_roll)
+  command_out_type: std_msgs/Float64MultiArray
+  command_out_topic: /roarm/servo_velocities
+  publish_joint_positions: false
+  publish_joint_velocities: true
+  publish_joint_accelerations: false
+  use_smoothing: false                    # the driver limits acceleration (jog_accel)
+
+  joint_topic: /joint_states
+  is_primary_planning_scene_monitor: false   # move_group owns the planning scene
+  monitored_planning_scene_topic: /monitored_planning_scene
+  check_octomap_collisions: false
+  check_collisions: true
+  collision_check_rate: 10.0
+  self_collision_proximity_threshold: 0.01
+  scene_collision_proximity_threshold: 0.02
+
+  # Jacobian condition number (Servo's singularity measure). This arm is small (0.3 m), so its ordinary poses are
+  # already 22-38 (computed from the URDF 2026-12-22); Servo's defaults (17, 30) stopped it everywhere. With the
+  # wrist straight (wrist_rotate 0, e.g. the home pose) the elbow-roll and wrist-roll axes line up: about 126.
+  lower_singularity_threshold: 50.0       # start slowing
+  hard_stop_singularity_threshold: 100.0  # stop
+  leaving_singularity_threshold_multiplier: 2.0
+  joint_limit_margins: [0.1]
+  halt_all_joints_in_cartesian_mode: true
