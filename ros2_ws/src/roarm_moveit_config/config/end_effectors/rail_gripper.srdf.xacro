@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<!-- SRDF part for the MGN7 rail gripper (urdf/end_effectors/rail_gripper.xacro). gripper is the pinion's angle:
+     0 closed, 1.25 rad = 30 mm open. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="end_effector_states">
+    <group_state name="closed" group="gripper">
+      <joint name="gripper" value="0"/>
+    </group_state>
+    <group_state name="open" group="gripper">
+      <joint name="gripper" value="1.25"/>
+    </group_state>
+  </xacro:macro>
+  <xacro:macro name="end_effector_collisions">
+    <!-- Found with moveit_setup_assistant's collisions_updater, 60000 random states (2026-12-22), as for the arm.
+         Redo this if the collision meshes or joint limits change. -->
+    <!-- adjacent links -->
+    <disable_collisions link1="rail_gripper_left_jaw_link" link2="rail_gripper_link" reason="Adjacent"/>
+    <disable_collisions link1="rail_gripper_link" link2="rail_gripper_pinion_link" reason="Adjacent"/>
+    <disable_collisions link1="rail_gripper_link" link2="rail_gripper_right_jaw_link" reason="Adjacent"/>
+    <disable_collisions link1="rail_gripper_link" link2="wrist_link" reason="Adjacent"/>
+    <!-- touching by design: the pinion's teeth in the racks, and the jaws' fingertips when closed
+         (their convex hulls also overlap). MoveIt would otherwise see the closed gripper as in collision. -->
+    <disable_collisions link1="rail_gripper_pinion_link" link2="rail_gripper_right_jaw_link" reason="User"/>
+    <disable_collisions link1="rail_gripper_pinion_link" link2="rail_gripper_left_jaw_link" reason="User"/>
+    <disable_collisions link1="rail_gripper_left_jaw_link" link2="rail_gripper_right_jaw_link" reason="User"/>
+    <!-- never in contact anywhere in the joint limits -->
+    <disable_collisions link1="elbow_link" link2="rail_gripper_left_jaw_link" reason="Never"/>
+    <disable_collisions link1="elbow_link" link2="rail_gripper_link" reason="Never"/>
+    <disable_collisions link1="elbow_link" link2="rail_gripper_pinion_link" reason="Never"/>
+    <disable_collisions link1="elbow_link" link2="rail_gripper_right_jaw_link" reason="Never"/>
+    <disable_collisions link1="elbow_roll_link" link2="rail_gripper_left_jaw_link" reason="Never"/>
+    <disable_collisions link1="elbow_roll_link" link2="rail_gripper_link" reason="Never"/>
+    <disable_collisions link1="elbow_roll_link" link2="rail_gripper_pinion_link" reason="Never"/>
+    <disable_collisions link1="elbow_roll_link" link2="rail_gripper_right_jaw_link" reason="Never"/>
+    <disable_collisions link1="rail_gripper_left_jaw_link" link2="wrist_link" reason="Never"/>
+    <disable_collisions link1="rail_gripper_pinion_link" link2="wrist_link" reason="Never"/>
+    <disable_collisions link1="rail_gripper_right_jaw_link" link2="wrist_link" reason="Never"/>
+  </xacro:macro>
+</robot>

@@ -5,6 +5,8 @@
 #   ./start_arm.sh --read-only   same, but the driver refuses every move
 #   ./start_arm.sh -y            don't ask before starting (starting can make the arm home)
 #   ./start_arm.sh rviz          on the PC (WSL): RViz with the MotionPlanning panel
+#   --tool=NAME                  the tool on the quick release: roarm_hand (default) or rail_gripper.
+#                                Give the same one on the Jetson and for rviz.
 #
 # Ctrl-C stops everything it started. PORT=/dev/... overrides the serial port.
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -13,19 +15,22 @@ BRIDGE_PORT=8765
 FEEDBACK_TIMEOUT=60
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-usage() { sed -n '2,9s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-mode=arm; commands=true; ask=true
+mode=arm; commands=true; ask=true; tool=roarm_hand
 for a in "$@"; do
   case "$a" in
     rviz) mode=rviz ;;
     --read-only) commands=false ;;
     -y|--yes) ask=false ;;
+    --tool=*) tool="${a#--tool=}" ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $a" ;;
   esac
 done
 
+[ -f "$HERE/ros2_ws/src/roarm_description/urdf/end_effectors/$tool.xacro" ] ||
+  die "unknown tool: $tool (see ros2_ws/src/roarm_description/urdf/end_effectors)"
 [ -f /opt/ros/jazzy/setup.bash ] || die "ROS 2 Jazzy is not installed (/opt/ros/jazzy)"
 [ -f "$HERE/ros2_ws/install/setup.bash" ] ||
   die "workspace not built: cd $HERE/ros2_ws && colcon build --symlink-install"
@@ -40,7 +45,7 @@ if [ "$mode" = rviz ]; then
   echo "Looking for move_group on the network..."
   timeout 20 ros2 node list --no-daemon --spin-time 5 2>/dev/null | grep -qx /move_group ||
     echo "WARNING: /move_group not found. Start ./start_arm.sh on the Jetson first; under WSL, check mirrored networking." >&2
-  exec ros2 launch roarm_moveit_config rviz.launch.py
+  exec ros2 launch roarm_moveit_config rviz.launch.py end_effector:="$tool"
 fi
 
 [ -e "$PORT" ] || die "serial port not found: $PORT (is the arm plugged in and powered?)"
@@ -78,7 +83,7 @@ trap stop EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-start ros2 launch roarm_driver roarm.launch.py port:="$PORT" enable_commands:=$commands
+start ros2 launch roarm_driver roarm.launch.py port:="$PORT" enable_commands:=$commands end_effector:="$tool"
 driver=${pids[0]}
 
 echo "Waiting for joint feedback from the arm..."
@@ -88,7 +93,7 @@ until timeout 5 ros2 topic echo --once --no-daemon /joint_states sensor_msgs/msg
   [ $SECONDS -lt $FEEDBACK_TIMEOUT ] || die "no joint feedback after $FEEDBACK_TIMEOUT s; is the arm powered?"
 done
 
-start ros2 launch roarm_moveit_config move_group.launch.py
+start ros2 launch roarm_moveit_config move_group.launch.py end_effector:="$tool"
 SECONDS=0
 until timeout 10 ros2 node list --no-daemon --spin-time 2 2>/dev/null | grep -qx /move_group; do
   [ "$(jobs -pr | wc -l)" -eq ${#pids[@]} ] || die "a launch stopped; see the messages above"
@@ -99,6 +104,7 @@ echo
 echo "=================================================================="
 if $commands; then echo " Running. Moves are ENABLED: wait until the arm is still before the first one."
 else echo " Running READ-ONLY: planning works, moves are refused."; fi
+echo " Tool: $tool"
 echo " Lichtblick: open a Foxglove WebSocket connection to"
 ip -4 -o addr show scope global up | awk -v p=$BRIDGE_PORT \
   '$2 !~ /^(docker|br-|veth|l4tbr|usb)/ {sub("/.*","",$4); printf "     ws://%s:%s   (%s)\n", $4, p, $2}'

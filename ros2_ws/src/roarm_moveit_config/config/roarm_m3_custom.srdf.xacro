@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<!-- Semantic description for MoveIt, with a choice of end effector (2026-12-22). The robot name must match the URDF's
+     (roarm_description/urdf/roarm_m3_custom.urdf.xacro), and end_effector must be the same tool as the URDF's.
+     The tool's own part is config/end_effectors/<name>.srdf.xacro: its gripper poses and its self-collision pairs. -->
+<robot name="simple_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="end_effector" default="roarm_hand"/>
+  <xacro:include filename="$(find roarm_moveit_config)/config/end_effectors/$(arg end_effector).srdf.xacro"/>
+  <virtual_joint name="virtual_joint" type="fixed" parent_frame="world" child_link="base_link"/>
+
+  <!-- arm: the six arm joints, base to hand (includes the custom elbow roll) -->
+  <group name="arm">
+    <chain base_link="base_link" tip_link="hand_link"/>
+  </group>
+  <group name="gripper">
+    <joint name="gripper"/>
+  </group>
+
+  <!-- upper arm vertical, forearm horizontal (the firmware's power-on pose has the elbow at 0 instead) -->
+  <group_state name="home" group="arm">
+    <joint name="base_rotate" value="0"/>
+    <joint name="shoulder_rotate" value="0"/>
+    <joint name="elbow_rotate" value="1.5708"/>
+    <joint name="elbow_roll" value="0"/>
+    <joint name="wrist_rotate" value="0"/>
+    <joint name="wrist_roll" value="0"/>
+  </group_state>
+  <xacro:end_effector_states/>
+
+  <end_effector name="hand" parent_link="hand_link" group="gripper" parent_group="arm"/>
+
+  <!-- Self-collision pairs MoveIt skips, found by sampling 60000 random joint states against the URDF collision meshes
+       (2026-12-11), as the Setup Assistant does. Redo this if the collision meshes or joint limits change. -->
+  <!-- adjacent links: always touching at the joint -->
+  <disable_collisions link1="base_link" link2="shoulder_link" reason="Adjacent"/>
+  <disable_collisions link1="shoulder_link" link2="upper_arm_link" reason="Adjacent"/>
+  <disable_collisions link1="upper_arm_link" link2="elbow_link" reason="Adjacent"/>
+  <disable_collisions link1="elbow_link" link2="elbow_roll_link" reason="Adjacent"/>
+  <disable_collisions link1="elbow_roll_link" link2="wrist_link" reason="Adjacent"/>
+  <!-- never in contact anywhere in the joint limits -->
+  <disable_collisions link1="base_link" link2="upper_arm_link" reason="Never"/>
+  <disable_collisions link1="base_link" link2="elbow_link" reason="Never"/>
+  <disable_collisions link1="base_link" link2="elbow_roll_link" reason="Never"/>
+  <disable_collisions link1="shoulder_link" link2="elbow_link" reason="Never"/>
+  <disable_collisions link1="shoulder_link" link2="elbow_roll_link" reason="Never"/>
+  <disable_collisions link1="elbow_link" link2="wrist_link" reason="Never"/>
+  <xacro:end_effector_collisions/>
+</robot>

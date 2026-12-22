@@ -99,6 +99,8 @@ Set on 2026-12-11; they survive reflashing. Read them back with `/roarm/servo_re
 ./start_arm.sh               # Jetson: driver, robot_state_publisher, foxglove_bridge and MoveIt; moves enabled
 ./start_arm.sh --read-only   # same, but the driver refuses every move
 ./start_arm.sh rviz          # PC (WSL), in its clone of this repo: RViz with the MotionPlanning panel
+./start_arm.sh --tool=rail_gripper        # with the rail gripper on the quick release (default roarm_hand)
+./start_arm.sh rviz --tool=rail_gripper   # RViz must be given the same tool
 ```
 
 It asks before starting, because opening the serial port can make the arm home (`-y` skips the question),
@@ -112,6 +114,8 @@ source ros2_ws/install/setup.bash
 ros2 launch roarm_driver roarm.launch.py                        # read-only
 ros2 launch roarm_driver roarm.launch.py enable_commands:=true  # accept commands and services
 ros2 launch roarm_driver roarm.launch.py model:=roarm_m3        # stock arm
+ros2 launch roarm_driver roarm.launch.py end_effector:=rail_gripper   # the tool on the quick release
+ros2 launch roarm_moveit_config move_group.launch.py end_effector:=rail_gripper   # same tool for MoveIt
 ```
 
 The launch starts the driver, `robot_state_publisher` and `foxglove_bridge` (port 8765).
@@ -166,8 +170,8 @@ ros-jazzy-moveit-ros-planning-interface ros-jazzy-moveit-py ros-jazzy-pick-ik` (
   Named poses: `home` (upper arm vertical, forearm horizontal; not the power-on pose, which has the elbow at 0), `open`, `closed`. IK: `pick_ik`. Planner: OMPL RRTConnect.
 - Speed limits (`config/joint_limits.yaml`) are 0.7 rad/s, scaled by 0.5 by default, under the
   driver's servo limit. Execution goes to the driver's two actions (`config/moveit_controllers.yaml`).
-- **The URDF has no collision shapes**, so MoveIt can't keep the arm off itself, the table or
-  anything else. `move_pose.py` checks every point of a plan against a floor height instead.
+- Collision meshes are simplified hulls (see `meshes/roarm_m3_custom/collision`). `move_pose.py` also checks every
+  point of a plan against a floor height.
 - The URDF joint limits are the driver's joint-map limits (the real arm's).
 
 ```bash
@@ -254,6 +258,36 @@ mesh paths changed to `package://roarm_description/...` (spaces in mesh names re
 underscores; `foxglove_bridge` won't serve them otherwise) and one fix: the `elbow_roll` joint
 origin is rotated -90 deg about Z. At an elbow-roll reading of 0 the real wrist hinge is at 90 deg
 to the elbow hinge. This is the arm's correct zero (confirmed after the 2026-12-19 rebuild): keep it.
+
+### End effectors (2026-12-22)
+
+The custom arm is now `urdf/roarm_m3_custom.urdf.xacro`, with the tool on the quick release chosen by
+the `end_effector` argument. Every launch file and `start_arm.sh` take it; the default is `roarm_hand`.
+Changing tools means restarting the driver launch and move_group (and RViz) with the new name.
+
+| `end_effector` | What | Files |
+|---|---|---|
+| `roarm_hand` | The stock RoArm hand and thumb, exactly as the old URDF had them | `urdf/end_effectors/roarm_hand.xacro` |
+| `rail_gripper` | MGN7 rail gripper, ST3215-HS, `AK 450 Gripper v4` | `urdf/end_effectors/rail_gripper.xacro`, `meshes/.../Rail_Gripper_*.stl` |
+
+- `hand_link` (the wrist-roll output) now has no geometry. Tools hang off `tool_flange`, the wrist
+  servo horn's face (13.1 mm towards the wrist from `hand_link`), in the quick release's coordinates.
+  The quick release's robot side is in the wrist mesh.
+- Every tool has a joint called `gripper`, so the SRDF's `gripper` group, `moveit_controllers.yaml` and
+  the driver's joint map work for either. For the rail gripper it's the pinion's angle: 0 closed
+  (fingertips touching), 1.25 rad = 30 mm open, 12 mm of jaw travel per radian. The jaws are mimic
+  joints of it (`rail_gripper_right_jaw`, `rail_gripper_left_jaw`). Mapping the servo's angle to this
+  is left to the driver's joint map, which hasn't been changed.
+- The SRDF is `config/roarm_m3_custom.srdf.xacro` with each tool's poses and collision pairs in
+  `config/end_effectors/<tool>.srdf.xacro`. The rail gripper's pairs came from `collisions_updater`
+  (60000 states). Rerunning it for `roarm_hand` gave the same pairs as before.
+- The rail gripper meshes are the Alibre assembly with the jaws closed, the body at the bottom of its
+  spring travel. Collision meshes are convex hulls of each part.
+- To add a tool: a new `urdf/end_effectors/<name>.xacro` defining the macro `end_effector` (links off
+  `tool_flange` and a `gripper` joint) and a `config/end_effectors/<name>.srdf.xacro` defining
+  `end_effector_states` and `end_effector_collisions`.
+- `roarm_m3_custom.urdf` and `roarm_m3_custom.srdf` are kept but no longer used by the launch files.
+- `push_urdf.py` needs a plain URDF: `xacro roarm_m3_custom.urdf.xacro end_effector:=rail_gripper > /tmp/arm.urdf`.
 
 ### Lichtblick / Foxglove
 

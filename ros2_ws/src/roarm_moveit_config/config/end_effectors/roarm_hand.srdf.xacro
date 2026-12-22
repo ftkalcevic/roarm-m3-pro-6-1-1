@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!-- SRDF part for the stock RoArm hand (urdf/end_effectors/roarm_hand.xacro). The collision pairs are the ones found
+     for hand_link on 2026-12-11; its meshes are now on roarm_hand_link, in the same place.
+     Rerunning collisions_updater on the xacro version (60000 states, 2026-12-22) found the same pairs. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="end_effector_states">
+    <group_state name="closed" group="gripper">
+      <joint name="gripper" value="0"/>
+    </group_state>
+    <group_state name="open" group="gripper">
+      <joint name="gripper" value="1.2"/>
+    </group_state>
+  </xacro:macro>
+  <xacro:macro name="end_effector_collisions">
+    <disable_collisions link1="wrist_link" link2="roarm_hand_link" reason="Adjacent"/>
+    <disable_collisions link1="roarm_hand_link" link2="thumb_link" reason="Adjacent"/>
+    <disable_collisions link1="elbow_link" link2="roarm_hand_link" reason="Never"/>
+    <disable_collisions link1="elbow_link" link2="thumb_link" reason="Never"/>
+    <disable_collisions link1="elbow_roll_link" link2="roarm_hand_link" reason="Never"/>
+    <disable_collisions link1="elbow_roll_link" link2="thumb_link" reason="Never"/>
+    <disable_collisions link1="wrist_link" link2="thumb_link" reason="Never"/>
+  </xacro:macro>
+</robot>

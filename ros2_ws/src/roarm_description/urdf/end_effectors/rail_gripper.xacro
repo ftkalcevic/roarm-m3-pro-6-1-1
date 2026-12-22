@@ -1,0 +1,74 @@
+<?xml version="1.0"?>
+<!-- The MGN7 rail gripper, AK 450 Gripper v4 (D:\Projects\Robot\AK 450 Gripper), on the quick release.
+     An ST3215-HS turns a 16 tooth module 1.5 pinion (12 mm pitch radius) between two racks; each jaw rides an
+     MGN7H carriage on one rail, so each jaw moves 12 mm per radian of the servo, in opposite directions.
+
+     gripper: the pinion's angle, 0 = closed (fingertips touching), 1.25 rad = 30 mm open (15 mm per jaw).
+     The jaws follow it as mimic joints. How the servo's own angle maps to this joint is the driver's business.
+
+     Meshes are exported from the Alibre assembly with the jaws closed, in mm, each in its link's frame: the body in
+     the quick release's coordinates (tool_flange), the pinion about its axis, each jaw at its closed position.
+     Collision meshes are convex hulls of the parts: base, body, servo and rail; pinion; jaw, carriage and fingertip.
+     The body is drawn in its lowest position on its springs (it floats up to 4 mm towards the wrist). -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:property name="rail_gripper_mesh" value="package://roarm_description/meshes/roarm_m3_custom"/>
+  <xacro:property name="rail_gripper_pitch_radius" value="0.012"/>
+  <xacro:property name="rail_gripper_max_angle" value="1.25"/>
+
+  <xacro:macro name="rail_gripper_link" params="name mesh rgba">
+    <link name="${name}">
+        <visual>
+            <geometry>
+                <mesh filename="${rail_gripper_mesh}/${mesh}.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <origin rpy="0 0 0" xyz="0 0 0" />
+            <material name="${name}_colour">
+                <color rgba="${rgba}" />
+            </material>
+        </visual>
+        <collision>
+            <geometry>
+                <mesh filename="${rail_gripper_mesh}/collision/${mesh}.stl" scale="0.001 0.001 0.001"/>
+            </geometry>
+            <origin rpy="0 0 0" xyz="0 0 0" />
+        </collision>
+    </link>
+  </xacro:macro>
+
+  <xacro:macro name="rail_gripper_jaw" params="side x sign">
+    <xacro:rail_gripper_link name="rail_gripper_${side}_jaw_link" mesh="Rail_Gripper_${side.capitalize()}_Jaw" rgba="0.93 0.62 0.28 1"/>
+    <!-- mimic of gripper: ${sign} 12 mm per radian along the rail (tool_flange X) -->
+    <joint name="rail_gripper_${side}_jaw" type="prismatic">
+        <parent link="rail_gripper_link"/>
+        <child link="rail_gripper_${side}_jaw_link"/>
+        <origin xyz="${x} 0 0" rpy="0 0 0" />
+        <axis xyz="${sign} 0 0" />
+        <limit lower="0.0" upper="${rail_gripper_pitch_radius * rail_gripper_max_angle}" effort="0" velocity="0" />
+        <mimic joint="gripper" multiplier="${rail_gripper_pitch_radius}" offset="0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:macro name="end_effector">
+    <joint name="rail_gripper_mount" type="fixed">
+        <parent link="tool_flange"/>
+        <child link="rail_gripper_link"/>
+        <origin xyz="0 0 0" rpy="0 0 0" />
+    </joint>
+    <xacro:rail_gripper_link name="rail_gripper_link" mesh="Rail_Gripper_Body" rgba="0.55 0.68 0.85 1"/>
+
+    <xacro:rail_gripper_link name="rail_gripper_pinion_link" mesh="Rail_Gripper_Pinion" rgba="0.78 0.33 0.33 1"/>
+    <!-- The servo axis is along tool_flange Y, 12.5 mm to -X of the roll axis and 43 mm out from the horn face.
+         Turning about -Y opens the jaws. -->
+    <joint name="gripper" type="revolute">
+        <parent link="rail_gripper_link"/>
+        <child link="rail_gripper_pinion_link"/>
+        <origin xyz="-0.0125 0.013 0.043" rpy="0 0 0" />
+        <axis xyz="0 -1 0" />
+        <limit lower="0.0" upper="${rail_gripper_max_angle}" effort="0" velocity="0" />
+    </joint>
+
+    <!-- closed, each jaw's frame is 12 mm from the middle -->
+    <xacro:rail_gripper_jaw side="right" x="0.012" sign="1"/>
+    <xacro:rail_gripper_jaw side="left" x="-0.012" sign="-1"/>
+  </xacro:macro>
+</robot>

@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<!-- The stock RoArm-M3 hand: its own gripper servo (bus ID 17) and the thumb. The meshes and the gripper joint are
+     unchanged from roarm_m3_custom.urdf; roarm_hand_link is placed so they sit where they did on hand_link. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="end_effector">
+    <joint name="roarm_hand_mount" type="fixed">
+        <parent link="tool_flange"/>
+        <child link="roarm_hand_link"/>
+        <origin xyz="0 0 ${wrist_roll_z - horn_face_z}" rpy="0 0 0" />
+    </joint>
+    <link name="roarm_hand_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm3_Hand.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="3.14159 0 1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm3_Hand.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="3.14159 0 1.570796327" xyz="0 0 0" />
+		</collision>
+	</link>
+    <link name="thumb_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_Thumb.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 1.570796327 1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_Thumb.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 1.570796327 1.570796327" xyz="0 0 0" />
+		</collision>
+	</link>
+    <joint name="gripper" type="revolute">
+        <parent link="roarm_hand_link"/>
+        <child link="thumb_link"/>
+        <origin xyz="0 0 0.053251" rpy="0 0 0" />
+        <axis xyz="1 0 0" />
+        <limit lower="0.0" upper="1.5" effort="0" velocity="0" />
+    </joint>
+  </xacro:macro>
+</robot>

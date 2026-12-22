@@ -1,0 +1,238 @@
+<?xml version="1.0"?>
+<!-- http://wiki.ros.org/urdf/XML/link -->
+<!-- Copied from ~/git/roarm3.6/urdf/model.urdf on 2026-12-11; mesh paths changed to roarm_description (spaces in file names replaced by underscores). -->
+<robot name="simple_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+    <!-- The arm, with a choice of end effector (2026-12-22). Expanded by the launch files:
+           xacro roarm_m3_custom.urdf.xacro end_effector:=roarm_hand     the stock RoArm hand (default)
+           xacro roarm_m3_custom.urdf.xacro end_effector:=rail_gripper   the MGN7 rail gripper (AK 450 Gripper v4)
+         Each end effector is urdf/end_effectors/<name>.xacro. It defines the macro end_effector, which hangs its links
+         off tool_flange and has a joint called gripper (the gripper servo's angle), so the SRDF's gripper group,
+         the controllers and the driver's joint map work for every tool. -->
+    <xacro:arg name="end_effector" default="roarm_hand"/>
+
+    <!-- wrist_link z of the wrist-roll joint, and of the wrist servo horn's face (the quick release's Z=0, from the
+         owner's CAD RoArm-M3 Wrist.AD_ASM: RC ST3215 QuickChange at 54.458 mm). The tool flange stays on the horn
+         face if wrist_roll_z changes. -->
+    <xacro:property name="wrist_roll_z" value="0.067567"/>
+    <xacro:property name="horn_face_z" value="0.054458"/>
+    <!-- Collision meshes (meshes/roarm_m3_custom/collision) are the user's simplified versions of the visual meshes, same frames (2026-12-11) -->
+    <!-- Joint limits set to the driver's joint map (config/roarm_m3_custom.yaml), the real arm's limits (2026-12-11) -->
+	<link name="base_link">
+        <!--
+		<visual>
+			<geometry>
+				<cylinder length="0.0836" radius="0.021"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0.0418" />
+			<material name="yellow">
+				<color rgba="1 1 0 0.5" />
+			</material>
+		</visual>
+		<visual>
+			<geometry>
+                <box size="0.092 0.081 0.0726" />
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0.0363" />
+			<material name="yellow2">
+				<color rgba="1 1 0 0.5" />
+			</material>
+		</visual>
+        -->
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3-S_Base.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3-S_Base.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 0" xyz="0 0 0" />
+		</collision>
+	</link>
+	<link name="shoulder_link">
+        <!--
+		<visual>
+			<geometry>
+                <box size="0.054778 0.075667 0.049459" />
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0.0247295" />
+			<material name="yellow2">
+				<color rgba="1 1 0 0.5" />
+			</material>
+		</visual>
+        -->
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3-S_Shoulder.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3-S_Shoulder.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 0" xyz="0 0 0" />
+		</collision>
+	</link>
+	<link name="upper_arm_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3-S_Upper_Arm.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 0" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3-S_Upper_Arm.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 0" xyz="0 0 0" />
+		</collision>
+	</link>
+	<link name="elbow_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_elbow.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="1.570796327 1.570796327 3.141592654" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_elbow.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="1.570796327 1.570796327 3.141592654" xyz="0 0 0" />
+		</collision>
+	</link>
+	<link name="elbow_roll_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_Elbow_Roll.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="1.570796327 -1.570796327 1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_Elbow_Roll.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="1.570796327 -1.570796327 1.570796327" xyz="0 0 0" />
+		</collision>
+	</link>
+    <link name="wrist_link">
+        
+		<visual>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/RoArm-M3_Wrist.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+
+			<origin rpy="0 0 -1.570796327" xyz="0 0 0" />
+			<material name="dark grey">
+				<color rgba="0.8 0.8 0.8 1" />
+			</material>
+		</visual>
+		<collision>
+			<geometry>
+                <mesh filename="package://roarm_description/meshes/roarm_m3_custom/collision/RoArm-M3_Wrist.stl" scale="0.001 0.001 0.001"/>
+			</geometry>
+			<origin rpy="0 0 -1.570796327" xyz="0 0 0" />
+		</collision>
+	</link>
+
+
+
+
+
+
+
+    <joint name="base_rotate" type="revolute">
+        <parent link="base_link"/>
+        <child link="shoulder_link"/>
+        <origin xyz="0 0 0.0836" rpy="0 0 0" />
+        <axis xyz="0 0 -1" />
+        <limit lower="-3.14" upper="3.14" effort="0" velocity="0" />
+    </joint>
+    <joint name="shoulder_rotate" type="revolute">
+        <parent link="shoulder_link"/>
+        <child link="upper_arm_link"/>
+        <origin xyz="0 0 0.039459" rpy="0 0 0" />
+        <axis xyz="0 1 0" />
+        <limit lower="-1.57" upper="1.57" effort="0" velocity="0" />
+    </joint>
+    <joint name="elbow_rotate" type="revolute">
+        <parent link="upper_arm_link"/>
+        <child link="elbow_link"/>
+        <origin xyz="0.030002 0 0.236815" rpy="0 0 0" />
+        <axis xyz="0 1 0" />
+        <limit lower="0.0" upper="3.14" effort="0" velocity="0" />
+    </joint>
+    <joint name="elbow_roll" type="revolute">
+        <parent link="elbow_link"/>
+        <child link="elbow_roll_link"/>
+        <!-- -90 deg about the forearm (Z) axis: at elbow_roll = 0 the real elbow roll link, wrist and hand
+             sit 90 deg round from the original model (2026-12-11) -->
+        <origin xyz="0 0 0.058546" rpy="0 0 -1.570796327" />
+        <axis xyz="0 0 1" />
+        <limit lower="-3.14" upper="3.14" effort="0" velocity="0" />
+    </joint>
+    <joint name="wrist_rotate" type="revolute">
+        <parent link="elbow_roll_link"/>
+        <child link="wrist_link"/>
+        <origin xyz="-0.003258 0 0.107293" rpy="0 0 0" />
+        <axis xyz="0 1 0" />
+        <limit lower="-1.57" upper="1.57" effort="0" velocity="0" />
+    </joint>
+    <joint name="wrist_roll" type="revolute">
+        <parent link="wrist_link"/>
+        <child link="hand_link"/>
+	<origin xyz="-0.013813 0 ${wrist_roll_z}" rpy="0 0 0" />
+        <axis xyz="0 0 1" />
+        <limit lower="-3.14" upper="3.14" effort="0" velocity="0" />
+    </joint>
+    <!-- hand_link is the wrist-roll output and carries no geometry of its own: the quick release's robot side is in
+         the wrist mesh. tool_flange is the horn face, in the quick release's coordinates (Z along the roll axis
+         towards the tool, X and Y as hand_link's), where every end effector is attached. -->
+    <link name="hand_link"/>
+    <link name="tool_flange"/>
+    <joint name="tool_flange_joint" type="fixed">
+        <parent link="hand_link"/>
+        <child link="tool_flange"/>
+        <origin xyz="0 0 ${horn_face_z - wrist_roll_z}" rpy="0 0 0" />
+    </joint>
+
+    <xacro:include filename="$(find roarm_description)/urdf/end_effectors/$(arg end_effector).xacro"/>
+    <xacro:end_effector/>
+
+
+
+
+
+
+
+</robot>
+

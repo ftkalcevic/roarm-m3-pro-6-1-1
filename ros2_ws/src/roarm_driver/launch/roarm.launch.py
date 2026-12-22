@@ -3,9 +3,13 @@
 ros2 launch roarm_driver roarm.launch.py                       # custom arm, read-only
 ros2 launch roarm_driver roarm.launch.py model:=roarm_m3       # stock arm
 ros2 launch roarm_driver roarm.launch.py enable_commands:=true # accept /roarm/joint_command
+ros2 launch roarm_driver roarm.launch.py end_effector:=rail_gripper   # the tool on the quick release
+
+The model is urdf/<model>.urdf.xacro, expanded with end_effector, or urdf/<model>.urdf if there is no xacro.
 """
 import os
 
+import xacro
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
@@ -18,8 +22,13 @@ def setup(context):
     model = LaunchConfiguration('model').perform(context)
     desc = get_package_share_directory('roarm_description')
     drv = get_package_share_directory('roarm_driver')
-    with open(os.path.join(desc, 'urdf', model + '.urdf')) as f:
-        urdf = f.read()
+    path = os.path.join(desc, 'urdf', model + '.urdf.xacro')
+    if os.path.exists(path):
+        urdf = xacro.process_file(path, mappings={
+            'end_effector': LaunchConfiguration('end_effector').perform(context)}).toxml()
+    else:
+        with open(os.path.join(desc, 'urdf', model + '.urdf')) as f:
+            urdf = f.read()
     return [
         Node(package='roarm_driver', executable='driver', output='screen', parameters=[{
             'port': LaunchConfiguration('port'),
@@ -38,6 +47,8 @@ def setup(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('model', default_value='roarm_m3_custom'),
+        DeclareLaunchArgument('end_effector', default_value='roarm_hand',
+                              description='tool on the quick release: roarm_hand or rail_gripper (roarm_description/urdf/end_effectors)'),
         DeclareLaunchArgument('port', default_value='/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_4e27631a427fef11ae151c1cedd322a4-if00-port0'),
         DeclareLaunchArgument('enable_commands', default_value='false'),
         DeclareLaunchArgument('speed', default_value='200'),

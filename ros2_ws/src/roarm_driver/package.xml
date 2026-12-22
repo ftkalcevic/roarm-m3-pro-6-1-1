@@ -5,6 +5,7 @@
   <description>Serial driver for the Waveshare RoArm-M3 (stock or with extra joints): publishes joint_states, takes joint commands.</description>
   <maintainer email="frank@franksworkshop.com.au">frankt</maintainer>
   <license>MIT</license>
+  <exec_depend>xacro</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_msgs</exec_depend>
